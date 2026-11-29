@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import * as XLSX from "xlsx";
+import * as XLSX from "xlsx-js-style";
 import { useBusato, formatBrDate } from "@/contexts/BusatoContext";
 import {
   fetchProgramacaoMeta,
