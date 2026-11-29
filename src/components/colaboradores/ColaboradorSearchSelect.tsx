@@ -21,7 +21,14 @@ interface ColaboradorSearchSelectProps {
   disabled?: boolean;
 }
 
-export type ColaboradorRoleFilter = 'all' | 'encarregado' | 'tst' | 'operacional';
+export type ColaboradorRoleFilter =
+  | 'all'
+  | 'encarregado'
+  | 'tst'
+  | 'operacional'
+  | 'cco'
+  | 'lideranca'
+  | 'gestao_frota';
 
 interface ColaboradorNameSelectProps {
   colaboradores: ColaboradorOption[];
@@ -66,10 +73,19 @@ export function matchesRoleFilter(cargo: string | null | undefined, role: Colabo
   if (role === 'all') return true;
   const c = normalizeText(cargo || '');
   if (role === 'encarregado') {
-    return /encarregad|supervisor|coordenad|gerente|preposto|lider/.test(c);
+    return /encarregad/.test(c);
+  }
+  if (role === 'cco') {
+    return /\bcco\b|controle operacional|controlador|despachante|programador|monitoramento/.test(c);
+  }
+  if (role === 'lideranca') {
+    return /supervisor|coordenad|gerente|preposto|lider|diretor|gestor|engenheir/.test(c);
   }
   if (role === 'tst') {
     return /seguranca|tst|ssma/.test(c);
+  }
+  if (role === 'gestao_frota') {
+    return /encarregad|\bcco\b|controle operacional|supervisor|coordenad|gerente|preposto|lider|diretor|gestor|seguranca|tst|ssma|manutencao|mecanico/.test(c);
   }
   if (role === 'operacional') {
     return /motorista|operador|ajudante|pipa|equipamento|carregadeira/.test(c);
@@ -79,8 +95,11 @@ export function matchesRoleFilter(cargo: string | null | undefined, role: Colabo
 
 const ROLE_FILTER_LABELS: Record<ColaboradorRoleFilter, string> = {
   all: 'Todos os Colaboradores',
-  encarregado: 'Encarregados & Liderança',
+  encarregado: 'Encarregados',
+  cco: 'Equipe CCO',
+  lideranca: 'Liderança & Gestão',
   tst: 'Técnicos de Segurança (TST)',
+  gestao_frota: 'Encarregados, CCO, Liderança & TST',
   operacional: 'Operadores & Motoristas',
 };
 

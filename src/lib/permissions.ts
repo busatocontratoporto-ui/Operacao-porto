@@ -47,6 +47,14 @@ export const PAGE_GROUPS: PageGroupDef[] = [
     ],
   },
   {
+    id: 'gestao_equipamentos',
+    module: 'Gestão Equipamentos',
+    description: 'Cadastro central da Frota Porto integrado ao CCO e gestão diária de disponibilidade, DF, MTTR e MTBF',
+    pages: [
+      { key: 'gestao_equipamentos', label: 'Gestão Equipamentos (Cadastro & Status DF/MTTR/MTBF)', path: '/equipamentos/cadastro', legacyAlias: 'cco_cadastros' },
+    ],
+  },
+  {
     id: 'medicao_porto',
     module: 'Medição Porto',
     description: 'Fechamento mensal (ciclo 21 a 20): Lançamentos (BD), DF (Aderência), BD Vale e Memória de Cálculo',

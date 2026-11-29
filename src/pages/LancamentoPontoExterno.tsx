@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Clock,
@@ -14,6 +14,8 @@ import {
   UserCheck,
   Plus,
   Users,
+  Save,
+  RotateCcw,
 } from 'lucide-react';
 import busatoGlobo from '@/assets/busato-globo.png';
 import { supabase } from '@/integrations/supabase/client';
@@ -80,11 +82,11 @@ const PONTO_STATUS_OPTIONS = [
   { value: 'extra', label: 'Hora Extra' },
   { value: 'banco_horas', label: 'Banco de Horas' },
   { value: 'abono', label: 'Abono' },
-  { value: 'presente', label: 'Presença Confirmada' },
 ];
 
 const STATUS_LABELS: Record<string, string> = {
-  presente: 'Presença Confirmada',
+  presente: 'Hora Extra',
+  presenca: 'Hora Extra',
   falta_injustificada: 'Falta Injustificada',
   falta: 'Falta Injustificada',
   falta_justificada: 'Falta Justificada',
@@ -101,6 +103,8 @@ function statusBadgeClass(status: string): string {
     case 'falta_justificada':
       return 'bg-amber-500/15 text-amber-700 border-amber-500/25';
     case 'extra':
+    case 'presente':
+    case 'presenca':
       return 'bg-purple-500/15 text-purple-700 border-purple-500/25';
     case 'banco_horas':
       return 'bg-blue-500/15 text-blue-700 border-blue-500/25';
@@ -108,6 +112,74 @@ function statusBadgeClass(status: string): string {
       return 'bg-emerald-500/15 text-emerald-700 border-emerald-500/25';
     default:
       return 'bg-muted text-muted-foreground border-border';
+  }
+}
+
+interface SavedExternalDraft {
+  launcherName: string;
+  defaultDate: string;
+  entries: DraftEntry[];
+  savedAt: string;
+}
+
+function getDraftStorageKey(token?: string): string {
+  return `busato_ext_ponto_draft_v1_${token || 'default'}`;
+}
+
+function loadSavedDraft(token?: string): SavedExternalDraft | null {
+  try {
+    const raw = localStorage.getItem(getDraftStorageKey(token));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedExternalDraft>;
+    if (!parsed || !Array.isArray(parsed.entries) || parsed.entries.length === 0) return null;
+    const normalizedEntries: DraftEntry[] = parsed.entries.map((r, i) => ({
+      rowId: r.rowId || `row_restored_${Date.now()}_${i}`,
+      employee_id: String(r.employee_id || ''),
+      date: String(r.date || parsed.defaultDate || new Date().toISOString().slice(0, 10)),
+      status:
+        r.status === 'presente' || r.status === 'presenca'
+          ? 'extra'
+          : String(r.status || 'falta_injustificada'),
+      observation: String(r.observation || ''),
+    }));
+    const hasContent = normalizedEntries.some(
+      (r) => Boolean(r.employee_id) || Boolean(r.observation.trim())
+    );
+    if (!hasContent && !parsed.launcherName) return null;
+    return {
+      launcherName: String(parsed.launcherName || ''),
+      defaultDate: String(parsed.defaultDate || new Date().toISOString().slice(0, 10)),
+      entries: normalizedEntries,
+      savedAt: String(parsed.savedAt || new Date().toISOString()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistSavedDraft(token: string | undefined, draft: SavedExternalDraft | null): void {
+  try {
+    const key = getDraftStorageKey(token);
+    if (!draft) {
+      localStorage.removeItem(key);
+      return;
+    }
+    const hasMeaningful =
+      draft.entries.some((r) => Boolean(r.employee_id) || Boolean(r.observation.trim())) ||
+      draft.entries.length > 1;
+    if (!hasMeaningful) {
+      localStorage.removeItem(key);
+      return;
+    }
+    const cleanPayload: SavedExternalDraft = {
+      launcherName: draft.launcherName,
+      defaultDate: draft.defaultDate,
+      entries: draft.entries.map(({ error: _err, ...rest }) => rest),
+      savedAt: draft.savedAt,
+    };
+    localStorage.setItem(key, JSON.stringify(cleanPayload));
+  } catch {
+    // ignore storage quota/private mode errors
   }
 }
 
@@ -156,17 +228,98 @@ export default function LancamentoPontoExterno() {
   const [colaboradores, setColaboradores] = useState<ColaboradorOption[]>([]);
   const [lancamentos, setLancamentos] = useState<ExternalLaunchRow[]>([]);
 
+  const initialDraft = useMemo(() => loadSavedDraft(token), [token]);
+
   const [launcherName, setLauncherName] = useState<string>(() => {
+    if (initialDraft?.launcherName) return initialDraft.launcherName;
     try {
       return localStorage.getItem('busato_ext_ponto_launcher_name') || '';
     } catch {
       return '';
     }
   });
-  const [defaultDate, setDefaultDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [entries, setEntries] = useState<DraftEntry[]>(() => [
-    createDraftRow(new Date().toISOString().slice(0, 10)),
-  ]);
+  const [defaultDate, setDefaultDate] = useState(
+    () => initialDraft?.defaultDate || new Date().toISOString().slice(0, 10)
+  );
+  const [entries, setEntries] = useState<DraftEntry[]>(() =>
+    initialDraft?.entries && initialDraft.entries.length > 0
+      ? initialDraft.entries
+      : [createDraftRow(new Date().toISOString().slice(0, 10))]
+  );
+  const [restoredDraftBanner, setRestoredDraftBanner] = useState<boolean>(() =>
+    Boolean(
+      initialDraft?.entries?.some((r) => Boolean(r.employee_id) || Boolean(r.observation.trim()))
+    )
+  );
+  const [lastDraftSavedAt, setLastDraftSavedAt] = useState<string>(
+    () => initialDraft?.savedAt || ''
+  );
+
+  // Ref sempre atualizado para garantir gravação imediata em pagehide / visibilitychange / beforeunload (mobile e desktop)
+  const latestDraftRef = useRef<SavedExternalDraft>({
+    launcherName,
+    defaultDate,
+    entries,
+    savedAt: new Date().toISOString(),
+  });
+
+  useEffect(() => {
+    const nowIso = new Date().toISOString();
+    const draftPayload: SavedExternalDraft = {
+      launcherName,
+      defaultDate,
+      entries,
+      savedAt: nowIso,
+    };
+    latestDraftRef.current = draftPayload;
+    persistSavedDraft(token, draftPayload);
+
+    const hasMeaningful =
+      entries.some((r) => Boolean(r.employee_id) || Boolean(r.observation.trim())) ||
+      entries.length > 1;
+    if (hasMeaningful) {
+      setLastDraftSavedAt(nowIso);
+    } else {
+      setLastDraftSavedAt('');
+    }
+    if (launcherName.trim()) {
+      try {
+        localStorage.setItem('busato_ext_ponto_launcher_name', launcherName.trim());
+      } catch {
+        // ignore
+      }
+    }
+  }, [token, launcherName, defaultDate, entries]);
+
+  useEffect(() => {
+    const flushDraft = () => {
+      persistSavedDraft(token, {
+        ...latestDraftRef.current,
+        savedAt: new Date().toISOString(),
+      });
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flushDraft();
+    };
+    window.addEventListener('pagehide', flushDraft);
+    window.addEventListener('beforeunload', flushDraft);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushDraft);
+      window.removeEventListener('beforeunload', flushDraft);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [token]);
+
+  function handleClearDraft() {
+    const today = new Date().toISOString().slice(0, 10);
+    setDefaultDate(today);
+    setEntries([createDraftRow(today)]);
+    setRestoredDraftBanner(false);
+    setLastDraftSavedAt('');
+    persistSavedDraft(token, null);
+    toast.success('Rascunho limpo.');
+  }
 
   // Modal de seleção múltipla rápida
   const [multiModalOpen, setMultiModalOpen] = useState(false);
@@ -375,6 +528,9 @@ export default function LancamentoPontoExterno() {
       setEntries(failedRows);
       toast.error(`${failedRows.length} lançamento(s) precisa(m) de atenção. Veja o aviso na linha abaixo.`);
     } else {
+      persistSavedDraft(token, null);
+      setRestoredDraftBanner(false);
+      setLastDraftSavedAt('');
       setEntries([createDraftRow(defaultDate)]);
     }
   }
@@ -498,11 +654,28 @@ export default function LancamentoPontoExterno() {
               <div>
                 <h2 className="font-bold text-base">Apontamento de Ponto (Individual ou em Lote)</h2>
                 <p className="text-xs text-muted-foreground">
-                  Adicione quantos colaboradores precisar e escolha o tipo e o motivo individual de cada um
+                  Adicione quantos colaboradores precisar — tudo fica salvo automaticamente neste aparelho até você enviar
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {lastDraftSavedAt && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 rounded-full">
+                  <Save className="w-3 h-3" />
+                  Salvo no aparelho ({new Date(lastDraftSavedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})
+                </span>
+              )}
+              {lastDraftSavedAt && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleClearDraft}
+                  className="text-xs text-muted-foreground hover:text-destructive h-8 px-2"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 mr-1" /> Limpar rascunho
+                </Button>
+              )}
               <Button type="button" variant="outline" size="sm" onClick={openMultiSelectModal} className="text-xs">
                 <Users className="w-3.5 h-3.5 mr-1.5 text-primary" /> Selecionar Vários
               </Button>
@@ -511,6 +684,27 @@ export default function LancamentoPontoExterno() {
               </Button>
             </div>
           </div>
+
+          {restoredDraftBanner && (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs text-blue-900 dark:text-blue-100">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>
+                  <strong>Rascunho recuperado automaticamente!</strong> Seus{' '}
+                  <strong>{filledCount || entries.length}</strong> apontamento(s) preenchido(s) aguardando envio foram mantidos.
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 text-[11px] text-blue-800 hover:bg-blue-500/15"
+                onClick={() => setRestoredDraftBanner(false)}
+              >
+                Ok, entendi
+              </Button>
+            </div>
+          )}
 
           {/* Cabeçalho comum: Responsável e Data Padrão */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-3.5 rounded-xl bg-muted/30 border border-border/60">

@@ -27,6 +27,7 @@ import N3Dashboard from '@/components/N3Dashboard';
 import { usePermissions } from '@/hooks/usePermissions';
 import { ColaboradorNameSelect, turnoToEventShift } from '@/components/colaboradores/ColaboradorSearchSelect';
 import { fetchCadastros } from '@/lib/busato-service';
+import { loadGestaoEquipamentos } from '@/lib/equipamentos-service';
 
 interface EventRow {
   id: string;
@@ -96,7 +97,7 @@ export default function Eventos() {
   const [activeTab, setActiveTab] = useState("visao-geral");
   const [events, setEvents] = useState<EventRow[]>([]);
   const [funcionarios, setFuncionarios] = useState<{ id: string; nome: string; cargo: string; departamento: string; foto_url: string; turno?: string; letra?: string; frente_atendimento?: string | null; status_colaborador?: string | null }[]>([]);
-  const [fleetPlates, setFleetPlates] = useState<{ placa: string; tipoEquipamento: string }[]>([]);
+  const [fleetPlates, setFleetPlates] = useState<{ placa: string; tipoEquipamento: string; operadorAtualNome?: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [isImporting, setIsImporting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -206,7 +207,7 @@ export default function Eventos() {
 
   const [evolutionLetra, setEvolutionLetra] = useState<string>('all');
   const [evolutionPeriod, setEvolutionPeriod] = useState<'mensal' | 'trimestral' | 'semestral'>('mensal');
-  type EvolutionEntry = { date: string; [key: string]: number | string };
+  type EvolutionEntry = { date: string;[key: string]: number | string };
   const [historicalEvolution, setHistoricalEvolution] = useState<EvolutionEntry[]>([]);
 
   useEffect(() => {
@@ -225,7 +226,7 @@ export default function Eventos() {
       try {
         const extra = JSON.parse(parts[1]) as Partial<EventRow>;
         return { ...ev, ...extra };
-      } catch(e){
+      } catch (e) {
         // JSON inválido no campo extra — ignorado
       }
     }
@@ -239,14 +240,14 @@ export default function Eventos() {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed; // retorna mesmo se vazio
       }
-    } catch {}
+    } catch { }
     return []; // não usa mais SEED_EVENTS como fallback automático
   }
 
   function saveStoredEvents(evts: EventRow[]) {
     try {
       localStorage.setItem('corporate_cheerleader_events', JSON.stringify(evts));
-    } catch {}
+    } catch { }
   }
 
   async function fetchHistoricalEvolution() {
@@ -259,7 +260,7 @@ export default function Eventos() {
         all = (data || []).map(parseEvent);
         saveStoredEvents(data || []); // sincroniza localStorage (inclusive array vazio)
       }
-    } catch {}
+    } catch { }
 
     // Só usa cache local se o Supabase falhou por completo
     if (!supabaseOk) {
@@ -275,10 +276,11 @@ export default function Eventos() {
     let supabaseOk = false;
 
     try {
-      const [evtRes, fRes, cadRes] = await Promise.all([
+      const [evtRes, fRes, cadRes, gestaoEqRes] = await Promise.all([
         supabase.from('events').select('*').gte('event_date', period.start).lte('event_date', period.end).order('event_date', { ascending: false }),
         supabase.from('funcionarios').select('id, nome, cargo, departamento, foto_url, turno, letra, frente_atendimento, status_colaborador').order('nome'),
         fetchCadastros().catch(() => null),
+        loadGestaoEquipamentos().catch(() => null),
       ]);
       if (!evtRes.error) {
         // Supabase respondeu com sucesso (mesmo que vazio)
@@ -286,9 +288,22 @@ export default function Eventos() {
         evtData = (evtRes.data || []) as EventRow[];
       }
       fData = (fRes.data || []) as typeof fData;
+      const seenPlates = new Set<string>();
+      const platesList: { placa: string; tipoEquipamento: string; operadorAtualNome?: string }[] = [];
+      if (gestaoEqRes?.equipamentos) {
+        for (const eq of gestaoEqRes.equipamentos) {
+          const pl = String(eq.placa || '').trim().toUpperCase();
+          if (pl && pl !== 'S/PLACA' && !seenPlates.has(pl)) {
+            seenPlates.add(pl);
+            platesList.push({
+              placa: pl,
+              tipoEquipamento: String(eq.tipoFamiliaCCO || eq.descricao || '').trim().toUpperCase(),
+              operadorAtualNome: eq.operadorAtualNome || undefined,
+            });
+          }
+        }
+      }
       if (cadRes?.equipamentos) {
-        const seenPlates = new Set<string>();
-        const platesList: { placa: string; tipoEquipamento: string }[] = [];
         for (const eq of cadRes.equipamentos) {
           const pl = String(eq.placa || '').trim().toUpperCase();
           if (pl && pl !== 'S/PLACA' && !seenPlates.has(pl)) {
@@ -296,6 +311,8 @@ export default function Eventos() {
             platesList.push({ placa: pl, tipoEquipamento: String(eq.tipoEquipamento || eq.nome || '').trim().toUpperCase() });
           }
         }
+      }
+      if (platesList.length > 0) {
         platesList.sort((a, b) => a.placa.localeCompare(b.placa));
         setFleetPlates(platesList);
       }
@@ -325,18 +342,18 @@ export default function Eventos() {
       toast.error("Erro ao buscar eventos: " + error.message);
       return;
     }
-    
+
     let updatedCount = 0;
     for (const ev of allEvents) {
       if (!ev.shift) continue;
       const original = ev.shift;
       const formatted = original.toUpperCase().replace(/\s*-\s*/g, ' ')
-                            .replace('A DIA', 'A Dia')
-                            .replace('A NOITE', 'A Noite')
-                            .replace('B DIA', 'B Dia')
-                            .replace('B NOITE', 'B Noite')
-                            .trim();
-      
+        .replace('A DIA', 'A Dia')
+        .replace('A NOITE', 'A Noite')
+        .replace('B DIA', 'B Dia')
+        .replace('B NOITE', 'B Noite')
+        .trim();
+
       if (original !== formatted) {
         const { error: upErr } = await supabase.from('events').update({ shift: formatted }).eq('id', ev.id);
         if (!upErr) updatedCount++;
@@ -358,19 +375,19 @@ export default function Eventos() {
     if (!name || name === 'N/A' || name === 'NA') return;
 
     if (type === 'person') {
-       const emp = funcionarios.find(f => f.nome.trim().toLowerCase() === name.trim().toLowerCase());
-       if (emp) {
-         setSelectedEmployee(emp);
-       } else {
-         setSelectedEmployee({ id: 'stub', nome: name, cargo: '', departamento: '', foto_url: '' });
-       }
-       setActiveTab('visao-geral'); // Voltar para a aba com a tabela caso esteja na aba colaboradores
+      const emp = funcionarios.find(f => f.nome.trim().toLowerCase() === name.trim().toLowerCase());
+      if (emp) {
+        setSelectedEmployee(emp);
+      } else {
+        setSelectedEmployee({ id: 'stub', nome: name, cargo: '', departamento: '', foto_url: '' });
+      }
+      setActiveTab('visao-geral'); // Voltar para a aba com a tabela caso esteja na aba colaboradores
     } else if (type === 'equipment') {
-       setEquipmentFilter(name);
+      setEquipmentFilter(name);
     } else if (type === 'location') {
-       setLocationFilter(name);
+      setLocationFilter(name);
     }
-    
+
     // Pequeno atraso para dar tempo de mudar a aba se necessário
     setTimeout(scrollToTable, 50);
   };
@@ -382,7 +399,7 @@ export default function Eventos() {
     }
 
     const eventToSave: any = { ...newEvent };
-    
+
     const isNightShift = eventToSave.shift === 'A Noite' || eventToSave.shift === 'B Noite';
     const sup1 = (eventToSave.supervisor1 || '').trim();
     const sup2 = isNightShift ? '' : (eventToSave.supervisor2 || '').trim();
@@ -394,7 +411,7 @@ export default function Eventos() {
     }
     delete eventToSave.supervisor1;
     delete eventToSave.supervisor2;
-    
+
     // Format event_time specifically for the database (HH:mm:ss or HH:mm)
     if (eventToSave.event_time) {
       const match = eventToSave.event_time.match(/\b(\d{2}:\d{2}(?::\d{2})?)\b/);
@@ -406,10 +423,10 @@ export default function Eventos() {
       }
     }
 
-    const extraData = { 
-      cid: eventToSave.cid, 
-      atestado: eventToSave.atestado, 
-      afastamento: eventToSave.afastamento, 
+    const extraData = {
+      cid: eventToSave.cid,
+      atestado: eventToSave.atestado,
+      afastamento: eventToSave.afastamento,
       danos_materiais: eventToSave.danos_materiais,
       atendimento_medico: eventToSave.atendimento_medico,
       tipo_acidente: eventToSave.tipo_acidente,
@@ -485,7 +502,7 @@ export default function Eventos() {
     if (!canDelete('eventos')) { toast.error('Você não tem permissão para excluir eventos.'); return; }
     try {
       await supabase.from('events').delete().eq('id', deleteEvent.id);
-    } catch {}
+    } catch { }
 
     const stored = getStoredEvents().filter(e => e.id !== deleteEvent.id);
     saveStoredEvents(stored);
@@ -504,80 +521,80 @@ export default function Eventos() {
     try {
       const ab = await file.arrayBuffer();
       const rows = await readExcelRows(ab);
-      
+
       const mapped = rows.map((r: Record<string, unknown>) => {
-          let dateVal = '';
-          const rawDate = r['DATA'] || r['data'] || r['DATA DO EVENTO'];
-          if (rawDate) {
-            if (rawDate instanceof Date) {
-               dateVal = rawDate.toISOString().split('T')[0];
-            } else if (typeof rawDate === 'number') {
-               const parsed = parseExcelDate(rawDate);
-               dateVal = typeof parsed === 'string' ? parsed : (parsed ? String(parsed) : '');
+        let dateVal = '';
+        const rawDate = r['DATA'] || r['data'] || r['DATA DO EVENTO'];
+        if (rawDate) {
+          if (rawDate instanceof Date) {
+            dateVal = rawDate.toISOString().split('T')[0];
+          } else if (typeof rawDate === 'number') {
+            const parsed = parseExcelDate(rawDate);
+            dateVal = typeof parsed === 'string' ? parsed : (parsed ? String(parsed) : '');
+          } else {
+            const str = String(rawDate).trim();
+            const parts = str.match(/(\d+)\/(\d+)\/(\d+)/);
+            if (parts) {
+              let d = parseInt(parts[1]);
+              let m = parseInt(parts[2]);
+              let y = parseInt(parts[3]);
+              if (y < 100) y += 2000;
+              if (m > 12 && d <= 12) {
+                const temp = d; d = m; m = temp;
+              }
+              dateVal = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
             } else {
-               const str = String(rawDate).trim();
-               const parts = str.match(/(\d+)\/(\d+)\/(\d+)/);
-               if (parts) {
-                 let d = parseInt(parts[1]);
-                 let m = parseInt(parts[2]);
-                 let y = parseInt(parts[3]);
-                 if (y < 100) y += 2000;
-                 if (m > 12 && d <= 12) {
-                   const temp = d; d = m; m = temp;
-                 }
-                 dateVal = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-               } else {
-                 dateVal = str;
-               }
+              dateVal = str;
             }
           }
-          if (!dateVal) dateVal = new Date().toISOString().split('T')[0];
+        }
+        if (!dateVal) dateVal = new Date().toISOString().split('T')[0];
 
-          const extraData = {
-            cid: String(r['CID'] || r['cid'] || ''),
-            atestado: String(r['ATESTADO'] || r['atestado'] || '').trim().toLowerCase() === 'sim',
-            afastamento: String(r['AFASTAMENTO'] || r['afastamento'] || '').trim().toLowerCase() === 'sim',
-            danos_materiais: String(r['DANOS MATERIAIS'] || r['danos_materiais'] || r['danos materiais'] || '').trim().toLowerCase() === 'sim',
-            tecnico_seguranca: String(r['TÉCNICO DE SEGURANÇA'] || r['tecnico seguranca'] || ''),
-            hora_extra: String(r['HORA EXTRA'] || r['hora extra'] || '').trim().toLowerCase() === 'sim',
-            data_admissao: String(r['DATA ADMISSÃO'] || r['data admissao'] || ''),
-            categoria_evento: String(r['CATEGORIA DO EVENTO'] || r['categoria evento'] || r['categoria_evento'] || ''),
-            encaminhamento_medico: String(r['ENCAMINHAMENTO MÉDICO'] || r['encaminhamento medico'] || ''),
-            area: String(r['ÁREA'] || r['area'] || ''),
-            tipo_acidente: String(r['TIPO ACIDENTE'] || r['tipo_acidente'] || ''),
-            agente_lesao: String(r['AGENTE LESÃO'] || r['agente_lesao'] || ''),
-            parte_corpo: String(r['PARTE CORPO'] || r['parte_corpo'] || ''),
-            genero_envolvido: String(r['GÊNERO'] || r['genero_envolvido'] || ''),
-            custo: parseFloat(String(r['CUSTO'] || r['custo'] || '0')) || 0,
-          };
-          
-          if (!extraData.categoria_evento) {
-             const isMedical = String(r['LOCAL ESPECÍFICO'] || r['LOCAL'] || '').toUpperCase().includes('ATENDIMENTO MÉDICO') || extraData.atestado || extraData.afastamento || !!extraData.cid;
-             extraData.categoria_evento = isMedical ? 'Médico' : 'Material';
-          }
-          
-          const rawDesc = String(r['DESCRIÇÃO DO EVENTO'] || r['descricao'] || '').trim();
-          const cleanDesc = rawDesc.split('||EXTRA||')[0].trim();
-          const involved = String(r['NOME DO ENVOLVIDO'] || r['nome_envolvido'] || '').trim();
-          const loc = String(r['LOCAL ESPECÍFICO'] || r['LOCAL'] || r['local'] || '').trim();
-          
-          // Attach a flag to identify truly empty rows
-          const isEmptyRow = !rawDesc && !involved && !loc && !r['EQUIPAMENTO'] && !r['CONTRATO'];
+        const extraData = {
+          cid: String(r['CID'] || r['cid'] || ''),
+          atestado: String(r['ATESTADO'] || r['atestado'] || '').trim().toLowerCase() === 'sim',
+          afastamento: String(r['AFASTAMENTO'] || r['afastamento'] || '').trim().toLowerCase() === 'sim',
+          danos_materiais: String(r['DANOS MATERIAIS'] || r['danos_materiais'] || r['danos materiais'] || '').trim().toLowerCase() === 'sim',
+          tecnico_seguranca: String(r['TÉCNICO DE SEGURANÇA'] || r['tecnico seguranca'] || ''),
+          hora_extra: String(r['HORA EXTRA'] || r['hora extra'] || '').trim().toLowerCase() === 'sim',
+          data_admissao: String(r['DATA ADMISSÃO'] || r['data admissao'] || ''),
+          categoria_evento: String(r['CATEGORIA DO EVENTO'] || r['categoria evento'] || r['categoria_evento'] || ''),
+          encaminhamento_medico: String(r['ENCAMINHAMENTO MÉDICO'] || r['encaminhamento medico'] || ''),
+          area: String(r['ÁREA'] || r['area'] || ''),
+          tipo_acidente: String(r['TIPO ACIDENTE'] || r['tipo_acidente'] || ''),
+          agente_lesao: String(r['AGENTE LESÃO'] || r['agente_lesao'] || ''),
+          parte_corpo: String(r['PARTE CORPO'] || r['parte_corpo'] || ''),
+          genero_envolvido: String(r['GÊNERO'] || r['genero_envolvido'] || ''),
+          custo: parseFloat(String(r['CUSTO'] || r['custo'] || '0')) || 0,
+        };
 
-          return {
-            isEmptyRow,
-            event_date: dateVal,
-            event_time: String(r['HORÁRIO'] || r['horario'] || ''),
-            day_of_week: String(r['DIA DA SEMANA'] || r['dia_da_semana'] || ''),
-            description: cleanDesc + " ||EXTRA||" + JSON.stringify(extraData),
-            location: loc,
-            contract: String(r['CONTRATO'] || r['contrato'] || 'PORTO'),
-            equipment: String(r['EQUIPAMENTO'] || r['equipamento'] || ''),
-            plate_tag: String(r['PLACA OU TAG'] || r['PLACA/TAG'] || r['placa_tag'] || ''),
-            shift: String(r['LETRA/TURNO'] || r['TURNO'] || r['turno'] || '').toUpperCase().replace(/\s*-\s*/g, ' ').replace('A DIA', 'A Dia').replace('A NOITE', 'A Noite').replace('B DIA', 'B Dia').replace('B NOITE', 'B Noite').trim(),
-            supervisor: [String(r['ENCARREGADO 1'] || r['ENCARREGADO'] || r['encarregado 1'] || r['encarregado'] || ''), String(r['ENCARREGADO 2'] || r['encarregado 2'] || '')].filter(Boolean).join(' / '),
-            involved_name: involved
-          };
+        if (!extraData.categoria_evento) {
+          const isMedical = String(r['LOCAL ESPECÍFICO'] || r['LOCAL'] || '').toUpperCase().includes('ATENDIMENTO MÉDICO') || extraData.atestado || extraData.afastamento || !!extraData.cid;
+          extraData.categoria_evento = isMedical ? 'Médico' : 'Material';
+        }
+
+        const rawDesc = String(r['DESCRIÇÃO DO EVENTO'] || r['descricao'] || '').trim();
+        const cleanDesc = rawDesc.split('||EXTRA||')[0].trim();
+        const involved = String(r['NOME DO ENVOLVIDO'] || r['nome_envolvido'] || '').trim();
+        const loc = String(r['LOCAL ESPECÍFICO'] || r['LOCAL'] || r['local'] || '').trim();
+
+        // Attach a flag to identify truly empty rows
+        const isEmptyRow = !rawDesc && !involved && !loc && !r['EQUIPAMENTO'] && !r['CONTRATO'];
+
+        return {
+          isEmptyRow,
+          event_date: dateVal,
+          event_time: String(r['HORÁRIO'] || r['horario'] || ''),
+          day_of_week: String(r['DIA DA SEMANA'] || r['dia_da_semana'] || ''),
+          description: cleanDesc + " ||EXTRA||" + JSON.stringify(extraData),
+          location: loc,
+          contract: String(r['CONTRATO'] || r['contrato'] || 'PORTO'),
+          equipment: String(r['EQUIPAMENTO'] || r['equipamento'] || ''),
+          plate_tag: String(r['PLACA OU TAG'] || r['PLACA/TAG'] || r['placa_tag'] || ''),
+          shift: String(r['LETRA/TURNO'] || r['TURNO'] || r['turno'] || '').toUpperCase().replace(/\s*-\s*/g, ' ').replace('A DIA', 'A Dia').replace('A NOITE', 'A Noite').replace('B DIA', 'B Dia').replace('B NOITE', 'B Noite').trim(),
+          supervisor: [String(r['ENCARREGADO 1'] || r['ENCARREGADO'] || r['encarregado 1'] || r['encarregado'] || ''), String(r['ENCARREGADO 2'] || r['encarregado 2'] || '')].filter(Boolean).join(' / '),
+          involved_name: involved
+        };
       }).filter(r => !r.isEmptyRow && r.event_date);
 
       if (!mapped.length) { toast.error('Nenhum dado válido encontrado'); return; }
@@ -610,7 +627,7 @@ export default function Eventos() {
         try {
           const { error: insertErr } = await supabase.from('events').insert(batch);
           if (!insertErr) insertedCount += batch.length;
-        } catch {}
+        } catch { }
       }
 
       // Sync with local cache
@@ -675,9 +692,9 @@ export default function Eventos() {
     const exportData = events.map(ev => {
       let extra: Record<string, unknown> = {};
       if (ev.description?.includes('||EXTRA||')) {
-         try { extra = JSON.parse(ev.description.split('||EXTRA||')[1]) as Record<string, unknown>; } catch(e){
-           // JSON inválido no campo extra — ignorado
-         }
+        try { extra = JSON.parse(ev.description.split('||EXTRA||')[1]) as Record<string, unknown>; } catch (e) {
+          // JSON inválido no campo extra — ignorado
+        }
       }
 
       return {
@@ -719,7 +736,7 @@ export default function Eventos() {
     return Array.from(types).sort();
   }, [events]);
 
-  const dateTypes = useMemo(() => Array.from(new Set(events.map(e => e.event_date).filter(Boolean))).sort((a,b)=>b.localeCompare(a)), [events]);
+  const dateTypes = useMemo(() => Array.from(new Set(events.map(e => e.event_date).filter(Boolean))).sort((a, b) => b.localeCompare(a)), [events]);
   const timeTypes = useMemo(() => Array.from(new Set(events.map(e => e.event_time).filter(Boolean))).sort(), [events]);
   const involvedTypes = useMemo(() => Array.from(new Set(events.map(e => e.involved_name).filter(Boolean))).sort(), [events]);
   const plateTypes = useMemo(() => Array.from(new Set(events.map(e => e.plate_tag).filter(Boolean).filter(e => e !== 'NA'))).sort(), [events]);
@@ -737,7 +754,7 @@ export default function Eventos() {
         ev.plate_tag.toLowerCase().includes(q);
       const matchEquip = equipmentFilter === 'all' || ev.equipment === equipmentFilter;
       const matchEmployee = !selectedEmployee || ev.involved_name.trim().toLowerCase() === selectedEmployee.nome.trim().toLowerCase();
-      
+
       const isMedical = ev.location?.toUpperCase().includes('ATENDIMENTO MÉDICO') || ev.location?.toUpperCase().includes('PROBLEMA PARTICULAR') || ev.atendimento_medico || ev.atestado || ev.afastamento || !!ev.cid || ev.categoria_evento === 'Médico';
       const cat = ev.categoria_evento || (isMedical ? 'Médico' : 'Material');
       const matchType = typeFilter === 'all' || typeFilter === cat;
@@ -754,7 +771,7 @@ export default function Eventos() {
 
   // ========== ANALYTICS ==========
   const analytics = useMemo(() => {
-        const byMonth: Record<string, number> = {};
+    const byMonth: Record<string, number> = {};
     const byEquipment: Record<string, number> = {};
     const byLocation: Record<string, number> = {};
     const byPersonMaterial: Record<string, number> = {};
@@ -829,7 +846,7 @@ export default function Eventos() {
         byLocation[loc] = (byLocation[loc] || 0) + 1;
       }
 
-      
+
       if (cat === 'Médico') {
         medicoCount++;
       } else if (cat === 'Meio Ambiente') {
@@ -945,8 +962,8 @@ export default function Eventos() {
     const yearData = Object.entries(byYear).sort(([a], [b]) => a.localeCompare(b)).map(([year, count]) => ({ year, eventos: count }));
 
     const topTipos = Object.entries(byTipoAcidente).map(([name, value]) => ({ name, value }));
-    const topAgentes = Object.entries(byAgenteLesao).sort(([,a], [,b]) => b - a).slice(0, 6).map(([name, value]) => ({ name, value }));
-    const topPartes = Object.entries(byParteCorpo).sort(([,a], [,b]) => b - a).slice(0, 6).map(([name, value]) => ({ name, value }));
+    const topAgentes = Object.entries(byAgenteLesao).sort(([, a], [, b]) => b - a).slice(0, 6).map(([name, value]) => ({ name, value }));
+    const topPartes = Object.entries(byParteCorpo).sort(([, a], [, b]) => b - a).slice(0, 6).map(([name, value]) => ({ name, value }));
 
     const turnoData = Object.entries(byTurno || {}).sort(([, a], [, b]) => b - a).map(([name, value]) => ({ name, value }));
 
@@ -1153,14 +1170,14 @@ export default function Eventos() {
       const trendMensal = calcTrend(avgSecond, avgFirst);
 
       return {
-        mensal:     { current: avgMensal,     prev: nMonths,     trend: trendMensal,   label: 'eventos/mês',     detail: `${nMonths} mes${nMonths !== 1 ? 'es' : ''} no histórico` },
-        trimestral: { current: avgTrimestral,  prev: nQuarters,   trend: trendMensal,   label: 'eventos/trim.',    detail: `${nQuarters} trim. no histórico` },
-        semestral:  { current: avgSemestral,   prev: nSemesters,  trend: trendMensal,   label: 'eventos/sem.',     detail: `${nSemesters} sem. no histórico` },
+        mensal: { current: avgMensal, prev: nMonths, trend: trendMensal, label: 'eventos/mês', detail: `${nMonths} mes${nMonths !== 1 ? 'es' : ''} no histórico` },
+        trimestral: { current: avgTrimestral, prev: nQuarters, trend: trendMensal, label: 'eventos/trim.', detail: `${nQuarters} trim. no histórico` },
+        semestral: { current: avgSemestral, prev: nSemesters, trend: trendMensal, label: 'eventos/sem.', detail: `${nSemesters} sem. no histórico` },
       };
     })();
 
-    return { 
-      topLocations, topAreasMinerio, topAreasTpm, topAreasBase, topEquipment, topPeople, dayData, monthTrend, yearData, 
+    return {
+      topLocations, topAreasMinerio, topAreasTpm, topAreasBase, topEquipment, topPeople, dayData, monthTrend, yearData,
       materialCount, meioAmbienteCount, medicoCount, total: filtered.length,
       topTipos, topAgentes, topPartes, byGenero, byTurno, turnoData, topTst,
       byLetra, letraData, hourlyData, daysWithoutAccident,
@@ -1191,14 +1208,14 @@ export default function Eventos() {
               <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleImport} disabled={isImporting} />
               <Button variant="outline" size="sm" asChild disabled={isImporting}>
                 <span>
-                  {isImporting ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Upload className="w-4 h-4 mr-1" />} 
+                  {isImporting ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Upload className="w-4 h-4 mr-1" />}
                   {isImporting ? 'Importando...' : 'Importar'}
                 </span>
               </Button>
             </label>
           )}
           <Button variant="outline" size="sm" onClick={handleExport} disabled={isExporting}>
-            {isExporting ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Download className="w-4 h-4 mr-1" />} 
+            {isExporting ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <Download className="w-4 h-4 mr-1" />}
             {isExporting ? 'Exportando...' : 'Exportar'}
           </Button>
           {canDelete('eventos') && (
@@ -1221,271 +1238,274 @@ export default function Eventos() {
                 </Button>
               </DialogTrigger>
               <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-              <DialogHeader><DialogTitle>{editingEvent ? "Editar Evento" : "Registrar Novo Evento"}</DialogTitle></DialogHeader>
-              
-              {/* Category Selector */}
-              <div className="pt-4 pb-2 border-b border-border">
-                <Label className="text-sm font-bold text-primary mb-3 block">Categoria do Evento *</Label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div 
-                    onClick={() => setNewEvent(p => ({ ...p, categoria_evento: 'Material' }))}
-                    className={`cursor-pointer rounded-lg border-2 p-3 flex flex-col items-center justify-center gap-2 transition-all ${newEvent.categoria_evento === 'Material' ? 'border-primary bg-primary/5 text-primary shadow-sm' : 'border-transparent bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground'}`}
-                  >
-                    <Wrench className="w-5 h-5" />
-                    <span className="text-xs font-semibold text-center leading-tight">Evento<br/>Material</span>
+                <DialogHeader><DialogTitle>{editingEvent ? "Editar Evento" : "Registrar Novo Evento"}</DialogTitle></DialogHeader>
+
+                {/* Category Selector */}
+                <div className="pt-4 pb-2 border-b border-border">
+                  <Label className="text-sm font-bold text-primary mb-3 block">Categoria do Evento *</Label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div
+                      onClick={() => setNewEvent(p => ({ ...p, categoria_evento: 'Material' }))}
+                      className={`cursor-pointer rounded-lg border-2 p-3 flex flex-col items-center justify-center gap-2 transition-all ${newEvent.categoria_evento === 'Material' ? 'border-primary bg-primary/5 text-primary shadow-sm' : 'border-transparent bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground'}`}
+                    >
+                      <Wrench className="w-5 h-5" />
+                      <span className="text-xs font-semibold text-center leading-tight">Evento<br />Material</span>
+                    </div>
+                    <div
+                      onClick={() => setNewEvent(p => ({ ...p, categoria_evento: 'Meio Ambiente' }))}
+                      className={`cursor-pointer rounded-lg border-2 p-3 flex flex-col items-center justify-center gap-2 transition-all ${newEvent.categoria_evento === 'Meio Ambiente' ? 'border-emerald-500 bg-emerald-500/5 text-emerald-600 shadow-sm' : 'border-transparent bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground'}`}
+                    >
+                      <MapPin className="w-5 h-5" />
+                      <span className="text-xs font-semibold text-center leading-tight">Meio<br />Ambiente</span>
+                    </div>
+                    <div
+                      onClick={() => setNewEvent(p => ({ ...p, categoria_evento: 'Médico' }))}
+                      className={`cursor-pointer rounded-lg border-2 p-3 flex flex-col items-center justify-center gap-2 transition-all ${newEvent.categoria_evento === 'Médico' ? 'border-destructive bg-destructive/5 text-destructive shadow-sm' : 'border-transparent bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground'}`}
+                    >
+                      <Stethoscope className="w-5 h-5" />
+                      <span className="text-xs font-semibold text-center leading-tight">Atendimento<br />Médico</span>
+                    </div>
                   </div>
-                  <div 
-                    onClick={() => setNewEvent(p => ({ ...p, categoria_evento: 'Meio Ambiente' }))}
-                    className={`cursor-pointer rounded-lg border-2 p-3 flex flex-col items-center justify-center gap-2 transition-all ${newEvent.categoria_evento === 'Meio Ambiente' ? 'border-emerald-500 bg-emerald-500/5 text-emerald-600 shadow-sm' : 'border-transparent bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground'}`}
-                  >
-                    <MapPin className="w-5 h-5" />
-                    <span className="text-xs font-semibold text-center leading-tight">Meio<br/>Ambiente</span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
+                  <div className="space-y-2">
+                    <Label>Data *</Label>
+                    <Input type="date" value={newEvent.event_date} onChange={e => setNewEvent({ ...newEvent, event_date: e.target.value })} />
                   </div>
-                  <div 
-                    onClick={() => setNewEvent(p => ({ ...p, categoria_evento: 'Médico' }))}
-                    className={`cursor-pointer rounded-lg border-2 p-3 flex flex-col items-center justify-center gap-2 transition-all ${newEvent.categoria_evento === 'Médico' ? 'border-destructive bg-destructive/5 text-destructive shadow-sm' : 'border-transparent bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground'}`}
-                  >
-                    <Stethoscope className="w-5 h-5" />
-                    <span className="text-xs font-semibold text-center leading-tight">Atendimento<br/>Médico</span>
+                  <div className="space-y-2">
+                    <Label>Horário</Label>
+                    <FastInput value={newEvent.event_time} onValueChange={v => setNewEvent(p => ({ ...p, event_time: v }))} placeholder="Ex: 14:30" />
                   </div>
-                </div>
-              </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
-                <div className="space-y-2">
-                  <Label>Data *</Label>
-                  <Input type="date" value={newEvent.event_date} onChange={e => setNewEvent({ ...newEvent, event_date: e.target.value })} />
-                </div>
-                <div className="space-y-2">
-                  <Label>Horário</Label>
-                  <FastInput value={newEvent.event_time} onValueChange={v => setNewEvent(p => ({ ...p, event_time: v }))} placeholder="Ex: 14:30" />
-                </div>
-                
-                {/* Common fields for all categories */}
-                <div className="space-y-2">
-                  <Label>Turno / Letra</Label>
-                  <Select value={newEvent.shift} onValueChange={v => setNewEvent(p => ({ ...p, shift: v }))}>
-                    <SelectTrigger><SelectValue placeholder="Selecione o turno" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="A Dia">A Dia</SelectItem>
-                      <SelectItem value="A Noite">A Noite</SelectItem>
-                      <SelectItem value="B Dia">B Dia</SelectItem>
-                      <SelectItem value="B Noite">B Noite</SelectItem>
-                      <SelectItem value="ADM">ADM</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Nome do Envolvido *</Label>
-                  <ColaboradorNameSelect
-                    colaboradores={activeColaboradores}
-                    value={newEvent.involved_name}
-                    onValueChange={(nome, colab) => {
-                      const autoShift = colab ? turnoToEventShift(colab.turno, colab.letra) : '';
-                      setNewEvent(p => ({
-                        ...p,
-                        involved_name: nome,
-                        shift: p.shift || autoShift,
-                      }));
-                    }}
-                    placeholder="Selecionar colaborador envolvido..."
-                    allowCustom
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label className="flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5 text-orange-500" /> Área *</Label>
-                  <Select value={newEvent.area} onValueChange={v => setNewEvent(p => ({ ...p, area: v }))}>
-                    <SelectTrigger className={`${!newEvent.area ? 'border-orange-400/50 focus:ring-orange-400' : ''}`}>
-                      <SelectValue placeholder="Selecione a área de ocorrência" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectLabel className="text-xs font-bold text-primary uppercase tracking-wider">Minério</SelectLabel>
-                        <SelectItem value="Área Velha (Minério)">Área Velha</SelectItem>
-                        <SelectItem value="Área Nova (Minério)">Área Nova</SelectItem>
-                        <SelectItem value="Rota AMT (Minério)">Rota AMT</SelectItem>
-                        <SelectItem value="Virador de Vagões (Minério)">Virador de Vagões</SelectItem>
-                        <SelectItem value="Píer (Minério)">Píer</SelectItem>
-                      </SelectGroup>
-                      <SelectGroup className="mt-2">
-                        <SelectLabel className="text-xs font-bold text-amber-600 uppercase tracking-wider">TPM</SelectLabel>
-                        <SelectItem value="Pátios (TPM)">Pátios</SelectItem>
-                        <SelectItem value="Silo (TPM)">Silo</SelectItem>
-                        <SelectItem value="Píer (TPM)">Píer</SelectItem>
-                      </SelectGroup>
-                      <SelectGroup className="mt-2">
-                        <SelectLabel className="text-xs font-bold text-emerald-600 uppercase tracking-wider">Apoio / Geral</SelectLabel>
-                        <SelectItem value="Base (Apoio)">Base</SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Local Específico</Label>
-                  <FastInput value={newEvent.location} onValueChange={v => setNewEvent(p => ({ ...p, location: v }))} placeholder="Ex: PÁTIO P - Próximo ao terminal" />
-                </div>
-
-                {(newEvent.shift === 'A Noite' || newEvent.shift === 'B Noite') ? (
-                  <div className="space-y-2 md:col-span-2">
-                    <Label>Encarregado</Label>
+                  {/* Common fields for all categories */}
+                  <div className="space-y-2">
+                    <Label>Turno / Letra</Label>
+                    <Select value={newEvent.shift} onValueChange={v => setNewEvent(p => ({ ...p, shift: v }))}>
+                      <SelectTrigger><SelectValue placeholder="Selecione o turno" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="A Dia">A Dia</SelectItem>
+                        <SelectItem value="A Noite">A Noite</SelectItem>
+                        <SelectItem value="B Dia">B Dia</SelectItem>
+                        <SelectItem value="B Noite">B Noite</SelectItem>
+                        <SelectItem value="ADM">ADM</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Nome do Envolvido *</Label>
                     <ColaboradorNameSelect
                       colaboradores={activeColaboradores}
-                      roleFilter="encarregado"
-                      value={newEvent.supervisor1}
-                      onValueChange={v => setNewEvent(p => ({ ...p, supervisor1: v, supervisor2: '' }))}
-                      placeholder="Selecionar encarregado cadastrado..."
-                      allowClear
+                      value={newEvent.involved_name}
+                      onValueChange={(nome, colab) => {
+                        const autoShift = colab ? turnoToEventShift(colab.turno, colab.letra) : '';
+                        setNewEvent(p => ({
+                          ...p,
+                          involved_name: nome,
+                          shift: p.shift || autoShift,
+                        }));
+                      }}
+                      placeholder="Selecionar colaborador envolvido..."
                       allowCustom
                     />
                   </div>
-                ) : (
-                  <>
-                    <div className="space-y-2">
-                      <Label>Encarregado 1</Label>
+
+                  <div className="space-y-2">
+                    <Label className="flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5 text-orange-500" /> Área *</Label>
+                    <Select value={newEvent.area} onValueChange={v => setNewEvent(p => ({ ...p, area: v }))}>
+                      <SelectTrigger className={`${!newEvent.area ? 'border-orange-400/50 focus:ring-orange-400' : ''}`}>
+                        <SelectValue placeholder="Selecione a área de ocorrência" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectLabel className="text-xs font-bold text-primary uppercase tracking-wider">Minério</SelectLabel>
+                          <SelectItem value="Área Velha (Minério)">Área Velha</SelectItem>
+                          <SelectItem value="Área Nova (Minério)">Área Nova</SelectItem>
+                          <SelectItem value="Rota AMT (Minério)">Rota AMT</SelectItem>
+                          <SelectItem value="Virador de Vagões (Minério)">Virador de Vagões</SelectItem>
+                          <SelectItem value="Píer (Minério)">Píer</SelectItem>
+                        </SelectGroup>
+                        <SelectGroup className="mt-2">
+                          <SelectLabel className="text-xs font-bold text-amber-600 uppercase tracking-wider">TPM</SelectLabel>
+                          <SelectItem value="Pátios (TPM)">Pátios</SelectItem>
+                          <SelectItem value="Silo (TPM)">Silo</SelectItem>
+                          <SelectItem value="Píer (TPM)">Píer</SelectItem>
+                        </SelectGroup>
+                        <SelectGroup className="mt-2">
+                          <SelectLabel className="text-xs font-bold text-emerald-600 uppercase tracking-wider">Apoio / Geral</SelectLabel>
+                          <SelectItem value="Base (Apoio)">Base</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Local Específico</Label>
+                    <FastInput value={newEvent.location} onValueChange={v => setNewEvent(p => ({ ...p, location: v }))} placeholder="Ex: PÁTIO P - Próximo ao terminal" />
+                  </div>
+
+                  {(newEvent.shift === 'A Noite' || newEvent.shift === 'B Noite') ? (
+                    <div className="space-y-2 md:col-span-2">
+                      <Label>Encarregado</Label>
                       <ColaboradorNameSelect
                         colaboradores={activeColaboradores}
                         roleFilter="encarregado"
                         value={newEvent.supervisor1}
-                        onValueChange={v => setNewEvent(p => ({ ...p, supervisor1: v }))}
-                        placeholder="Selecionar 1º Encarregado..."
+                        onValueChange={v => setNewEvent(p => ({ ...p, supervisor1: v, supervisor2: '' }))}
+                        placeholder="Selecionar encarregado cadastrado..."
                         allowClear
                         allowCustom
                       />
                     </div>
-                    <div className="space-y-2">
-                      <Label>Encarregado 2</Label>
-                      <ColaboradorNameSelect
-                        colaboradores={activeColaboradores}
-                        roleFilter="encarregado"
-                        value={newEvent.supervisor2}
-                        onValueChange={v => setNewEvent(p => ({ ...p, supervisor2: v }))}
-                        placeholder="Selecionar 2º Encarregado..."
-                        allowClear
-                        allowCustom
-                      />
-                    </div>
-                  </>
-                )}
-                <div className="space-y-2 md:col-span-2">
-                  <Label>Técnico de Segurança</Label>
-                  <ColaboradorNameSelect
-                    colaboradores={activeColaboradores}
-                    roleFilter="tst"
-                    value={newEvent.tecnico_seguranca}
-                    onValueChange={v => setNewEvent(p => ({ ...p, tecnico_seguranca: v }))}
-                    placeholder="Selecionar Técnico de Segurança (TST)..."
-                    allowClear
-                    allowCustom
-                  />
-                </div>
-
-                {/* Conditional Fields: Material */}
-                {newEvent.categoria_evento === 'Material' && (
-                  <>
-                    <div className="space-y-2">
-                      <Label>Placa/TAG</Label>
-                      <Input
-                        list="ssma-fleet-plates"
-                        value={newEvent.plate_tag}
-                        onChange={e => {
-                          const val = e.target.value.toUpperCase();
-                          const matchedEq = fleetPlates.find(fp => fp.placa === val.trim());
-                          setNewEvent(p => ({
-                            ...p,
-                            plate_tag: val,
-                            equipment: matchedEq?.tipoEquipamento || p.equipment,
-                          }));
-                        }}
-                        placeholder="Selecione ou digite a Placa/TAG"
-                      />
-                      <datalist id="ssma-fleet-plates">
-                        {fleetPlates.map(fp => (
-                          <option key={fp.placa} value={fp.placa}>{fp.tipoEquipamento}</option>
-                        ))}
-                      </datalist>
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Equipamento</Label>
-                      <Input
-                        list="ssma-fleet-types"
-                        value={newEvent.equipment}
-                        onChange={e => setNewEvent(p => ({ ...p, equipment: e.target.value.toUpperCase() }))}
-                        placeholder="Ex: CAMINHÃO PIPA"
-                      />
-                      <datalist id="ssma-fleet-types">
-                        {Array.from(new Set(fleetPlates.map(fp => fp.tipoEquipamento).filter(Boolean))).map(tp => (
-                          <option key={tp} value={tp} />
-                        ))}
-                      </datalist>
-                    </div>
-                    <div className="space-y-2 md:col-span-2">
-                      <div className="flex items-center gap-2 mt-2">
-                        <input type="checkbox" id="danos" className="w-4 h-4 cursor-pointer" checked={newEvent.danos_materiais} onChange={e => setNewEvent(p => ({ ...p, danos_materiais: e.target.checked }))} />
-                        <Label htmlFor="danos" className="cursor-pointer">Gerou Danos Materiais</Label>
+                  ) : (
+                    <>
+                      <div className="space-y-2">
+                        <Label>Encarregado 1</Label>
+                        <ColaboradorNameSelect
+                          colaboradores={activeColaboradores}
+                          roleFilter="encarregado"
+                          value={newEvent.supervisor1}
+                          onValueChange={v => setNewEvent(p => ({ ...p, supervisor1: v }))}
+                          placeholder="Selecionar 1º Encarregado..."
+                          allowClear
+                          allowCustom
+                        />
                       </div>
-                    </div>
-                  </>
-                )}
-
-                {/* Conditional Fields: Meio Ambiente */}
-                {newEvent.categoria_evento === 'Meio Ambiente' && (
+                      <div className="space-y-2">
+                        <Label>Encarregado 2</Label>
+                        <ColaboradorNameSelect
+                          colaboradores={activeColaboradores}
+                          roleFilter="encarregado"
+                          value={newEvent.supervisor2}
+                          onValueChange={v => setNewEvent(p => ({ ...p, supervisor2: v }))}
+                          placeholder="Selecionar 2º Encarregado..."
+                          allowClear
+                          allowCustom
+                        />
+                      </div>
+                    </>
+                  )}
                   <div className="space-y-2 md:col-span-2">
-                     <p className="text-xs text-muted-foreground p-3 bg-muted/50 rounded-lg border border-border">
-                       <AlertTriangle className="w-4 h-4 inline mr-1 text-warning" />
-                       Para eventos de meio ambiente, descreva o tipo de substância e volume aproximado do vazamento no campo de descrição abaixo.
-                     </p>
+                    <Label>Técnico de Segurança</Label>
+                    <ColaboradorNameSelect
+                      colaboradores={activeColaboradores}
+                      roleFilter="tst"
+                      value={newEvent.tecnico_seguranca}
+                      onValueChange={v => setNewEvent(p => ({ ...p, tecnico_seguranca: v }))}
+                      placeholder="Selecionar Técnico de Segurança (TST)..."
+                      allowClear
+                      allowCustom
+                    />
                   </div>
-                )}
 
-                {/* Conditional Fields: Médico */}
-                {newEvent.categoria_evento === 'Médico' && (
-                  <>
-                    <div className="space-y-2">
-                      <Label>Encaminhamento</Label>
-                      <Select value={newEvent.encaminhamento_medico} onValueChange={v => setNewEvent(p => ({ ...p, encaminhamento_medico: v }))}>
-                        <SelectTrigger><SelectValue placeholder="Selecione o destino" /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="Liberado">Liberado p/ Casa / Área</SelectItem>
-                          <SelectItem value="Posto da Vale">Posto Médico da Vale</SelectItem>
-                          <SelectItem value="Hospital Externo">Hospital Externo</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label>CID (Opcional)</Label>
-                      <FastInput value={newEvent.cid || ''} onValueChange={v => setNewEvent(p => ({ ...p, cid: v }))} placeholder="Ex: S60" />
-                    </div>
-                    <div className="space-y-2 md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 mt-2">
-                      <div className="flex items-center gap-2">
-                        <input type="checkbox" id="atestado" className="w-4 h-4 cursor-pointer text-primary" checked={newEvent.atestado} onChange={e => setNewEvent(p => ({ ...p, atestado: e.target.checked }))} />
-                        <Label htmlFor="atestado" className="cursor-pointer">Gerou Atestado Médico</Label>
+                  {/* Conditional Fields: Material */}
+                  {newEvent.categoria_evento === 'Material' && (
+                    <>
+                      <div className="space-y-2">
+                        <Label>Placa/TAG</Label>
+                        <Input
+                          list="ssma-fleet-plates"
+                          value={newEvent.plate_tag}
+                          onChange={e => {
+                            const val = e.target.value.toUpperCase();
+                            const matchedEq = fleetPlates.find(fp => fp.placa === val.trim());
+                            setNewEvent(p => ({
+                              ...p,
+                              plate_tag: val,
+                              equipment: matchedEq?.tipoEquipamento || p.equipment,
+                              employee_name: !p.employee_name && matchedEq?.operadorAtualNome ? matchedEq.operadorAtualNome : p.employee_name,
+                            }));
+                          }}
+                          placeholder="Selecione ou digite a Placa/TAG"
+                        />
+                        <datalist id="ssma-fleet-plates">
+                          {fleetPlates.map(fp => (
+                            <option key={fp.placa} value={fp.placa}>
+                              {fp.tipoEquipamento}{fp.operadorAtualNome ? ` • Op: ${fp.operadorAtualNome}` : ''}
+                            </option>
+                          ))}
+                        </datalist>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <input type="checkbox" id="afastamento" className="w-4 h-4 cursor-pointer text-destructive" checked={newEvent.afastamento} onChange={e => setNewEvent(p => ({ ...p, afastamento: e.target.checked }))} />
-                        <Label htmlFor="afastamento" className="cursor-pointer">Com Afastamento</Label>
+                      <div className="space-y-2">
+                        <Label>Equipamento</Label>
+                        <Input
+                          list="ssma-fleet-types"
+                          value={newEvent.equipment}
+                          onChange={e => setNewEvent(p => ({ ...p, equipment: e.target.value.toUpperCase() }))}
+                          placeholder="Ex: CAMINHÃO PIPA"
+                        />
+                        <datalist id="ssma-fleet-types">
+                          {Array.from(new Set(fleetPlates.map(fp => fp.tipoEquipamento).filter(Boolean))).map(tp => (
+                            <option key={tp} value={tp} />
+                          ))}
+                        </datalist>
                       </div>
-                    </div>
-                  </>
-                )}
+                      <div className="space-y-2 md:col-span-2">
+                        <div className="flex items-center gap-2 mt-2">
+                          <input type="checkbox" id="danos" className="w-4 h-4 cursor-pointer" checked={newEvent.danos_materiais} onChange={e => setNewEvent(p => ({ ...p, danos_materiais: e.target.checked }))} />
+                          <Label htmlFor="danos" className="cursor-pointer">Gerou Danos Materiais</Label>
+                        </div>
+                      </div>
+                    </>
+                  )}
 
-                <div className="space-y-2 md:col-span-2 mt-2">
-                  <div className="flex items-center gap-2">
-                    <input type="checkbox" id="hora_extra" className="w-4 h-4 cursor-pointer text-primary" checked={newEvent.hora_extra} onChange={e => setNewEvent(p => ({ ...p, hora_extra: e.target.checked }))} />
-                    <Label htmlFor="hora_extra" className="cursor-pointer">Colaborador estava em Hora Extra?</Label>
+                  {/* Conditional Fields: Meio Ambiente */}
+                  {newEvent.categoria_evento === 'Meio Ambiente' && (
+                    <div className="space-y-2 md:col-span-2">
+                      <p className="text-xs text-muted-foreground p-3 bg-muted/50 rounded-lg border border-border">
+                        <AlertTriangle className="w-4 h-4 inline mr-1 text-warning" />
+                        Para eventos de meio ambiente, descreva o tipo de substância e volume aproximado do vazamento no campo de descrição abaixo.
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Conditional Fields: Médico */}
+                  {newEvent.categoria_evento === 'Médico' && (
+                    <>
+                      <div className="space-y-2">
+                        <Label>Encaminhamento</Label>
+                        <Select value={newEvent.encaminhamento_medico} onValueChange={v => setNewEvent(p => ({ ...p, encaminhamento_medico: v }))}>
+                          <SelectTrigger><SelectValue placeholder="Selecione o destino" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="Liberado">Liberado p/ Casa / Área</SelectItem>
+                            <SelectItem value="Posto da Vale">Posto Médico da Vale</SelectItem>
+                            <SelectItem value="Hospital Externo">Hospital Externo</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>CID (Opcional)</Label>
+                        <FastInput value={newEvent.cid || ''} onValueChange={v => setNewEvent(p => ({ ...p, cid: v }))} placeholder="Ex: S60" />
+                      </div>
+                      <div className="space-y-2 md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 mt-2">
+                        <div className="flex items-center gap-2">
+                          <input type="checkbox" id="atestado" className="w-4 h-4 cursor-pointer text-primary" checked={newEvent.atestado} onChange={e => setNewEvent(p => ({ ...p, atestado: e.target.checked }))} />
+                          <Label htmlFor="atestado" className="cursor-pointer">Gerou Atestado Médico</Label>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input type="checkbox" id="afastamento" className="w-4 h-4 cursor-pointer text-destructive" checked={newEvent.afastamento} onChange={e => setNewEvent(p => ({ ...p, afastamento: e.target.checked }))} />
+                          <Label htmlFor="afastamento" className="cursor-pointer">Com Afastamento</Label>
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="space-y-2 md:col-span-2 mt-2">
+                    <div className="flex items-center gap-2">
+                      <input type="checkbox" id="hora_extra" className="w-4 h-4 cursor-pointer text-primary" checked={newEvent.hora_extra} onChange={e => setNewEvent(p => ({ ...p, hora_extra: e.target.checked }))} />
+                      <Label htmlFor="hora_extra" className="cursor-pointer">Colaborador estava em Hora Extra?</Label>
+                    </div>
+                  </div>
+                  <div className="space-y-2 md:col-span-2 mt-2">
+                    <Label>Descrição do Evento *</Label>
+                    <FastTextarea rows={4} value={newEvent.description} onValueChange={v => setNewEvent(p => ({ ...p, description: v }))} placeholder="Descreva o evento detalhadamente..." />
+                  </div>
+                  <div className="md:col-span-2 mt-4">
+                    <Button onClick={handleCreate} className="w-full h-11 text-base font-semibold">Registrar Evento</Button>
                   </div>
                 </div>
-                <div className="space-y-2 md:col-span-2 mt-2">
-                  <Label>Descrição do Evento *</Label>
-                  <FastTextarea rows={4} value={newEvent.description} onValueChange={v => setNewEvent(p => ({ ...p, description: v }))} placeholder="Descreva o evento detalhadamente..." />
-                </div>
-                <div className="md:col-span-2 mt-4">
-                  <Button onClick={handleCreate} className="w-full h-11 text-base font-semibold">Registrar Evento</Button>
-                </div>
-              </div>
-            </DialogContent>
-          </Dialog>
+              </DialogContent>
+            </Dialog>
           )}
         </div>
       </motion.div>
@@ -1494,134 +1514,134 @@ export default function Eventos() {
       {activeTab !== 'metas' && (
         <>
           <div className="bg-card border border-border rounded-xl p-3 mb-6 shadow-sm">
-        {/* Linha Principal: Sempre visível */}
-        <div className="flex flex-col md:flex-row gap-3">
-          <PeriodFilter value={period} onChange={setPeriod} className="md:w-auto shrink-0" />
-          
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input placeholder="Buscar por descrição, local, equipamento..." value={search} onChange={e => setSearch(e.target.value)} className="pl-10 w-full bg-background" />
+            {/* Linha Principal: Sempre visível */}
+            <div className="flex flex-col md:flex-row gap-3">
+              <PeriodFilter value={period} onChange={setPeriod} className="md:w-auto shrink-0" />
+
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input placeholder="Buscar por descrição, local, equipamento..." value={search} onChange={e => setSearch(e.target.value)} className="pl-10 w-full bg-background" />
+              </div>
+
+              <Button
+                variant={activeFiltersCount > 0 ? "default" : "outline"}
+                className="md:w-auto w-full flex items-center gap-2"
+                onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
+              >
+                <Filter className="w-4 h-4" />
+                Filtros {activeFiltersCount > 0 && `(${activeFiltersCount})`}
+                {showAdvancedFilters ? <ChevronUp className="w-4 h-4 ml-1" /> : <ChevronDown className="w-4 h-4 ml-1" />}
+              </Button>
+            </div>
+
+            {/* Filtros Avançados Expansíveis */}
+            <AnimatePresence>
+              {showAdvancedFilters && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  className="overflow-hidden"
+                >
+                  <div className="pt-4 mt-4 border-t border-border grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div className="relative w-full">
+                      <div className="flex items-center gap-2 bg-background border border-input rounded-md px-3 h-10">
+                        <User className="w-4 h-4 text-muted-foreground shrink-0" />
+                        {selectedEmployee ? (
+                          <div className="flex items-center gap-2 flex-1 min-w-0">
+                            {selectedEmployee.foto_url ? (
+                              <img src={selectedEmployee.foto_url} className="w-6 h-6 rounded-full object-cover border border-border" alt="" />
+                            ) : (
+                              <div className="w-6 h-6 rounded-full bg-primary/10 flex items-center justify-center text-primary text-[10px] font-bold">{selectedEmployee.nome.charAt(0)}</div>
+                            )}
+                            <span className="text-sm font-medium truncate">{selectedEmployee.nome}</span>
+                            <button onClick={() => { setSelectedEmployee(null); setEmployeeSearch(''); }} className="ml-auto text-muted-foreground hover:text-foreground">
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <input type="text" placeholder="Filtrar por funcionário..." value={employeeSearch}
+                            onChange={e => { setEmployeeSearch(e.target.value); setShowEmpDropdown(true); }}
+                            onFocus={() => setShowEmpDropdown(true)}
+                            className="bg-transparent text-sm outline-none w-full placeholder:text-muted-foreground" />
+                        )}
+                      </div>
+                      {showEmpDropdown && filteredSearchEmps.length > 0 && !selectedEmployee && (
+                        <div className="absolute top-full left-0 right-0 mt-1 bg-card border border-border rounded-lg shadow-xl z-50 max-h-60 overflow-y-auto">
+                          {filteredSearchEmps.map(f => (
+                            <button key={f.id} onClick={() => { setSelectedEmployee(f); setEmployeeSearch(''); setShowEmpDropdown(false); }}
+                              className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-muted transition-colors text-left">
+                              {f.foto_url ? (
+                                <img src={f.foto_url} className="w-7 h-7 rounded-full object-cover border border-border" alt="" />
+                              ) : (
+                                <div className="w-7 h-7 rounded-full bg-primary/10 flex items-center justify-center text-primary text-xs font-bold">{f.nome.charAt(0)}</div>
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium truncate">{f.nome}</p>
+                                <p className="text-[10px] text-muted-foreground">{f.cargo}{f.letra ? ` · Letra ${f.letra}` : ''}</p>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <Select value={equipmentFilter} onValueChange={setEquipmentFilter}>
+                      <SelectTrigger className="bg-background"><Filter className="w-4 h-4 mr-2 text-muted-foreground" /><SelectValue placeholder="Equipamento" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Todos Equipamentos</SelectItem>
+                        {equipmentTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+
+                    <Select value={locationFilter} onValueChange={setLocationFilter}>
+                      <SelectTrigger className="bg-background"><MapPin className="w-4 h-4 mr-2 text-muted-foreground" /><SelectValue placeholder="Local" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Todos Locais</SelectItem>
+                        {locationTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+
+                    <Select value={plateFilter} onValueChange={setPlateFilter}>
+                      <SelectTrigger className="bg-background"><Truck className="w-4 h-4 mr-2 text-muted-foreground" /><SelectValue placeholder="Placa/TAG" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Todas as Placas</SelectItem>
+                        {plateTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+
+                    <Select value={timeFilter} onValueChange={setTimeFilter}>
+                      <SelectTrigger className="bg-background"><Clock className="w-4 h-4 mr-2 text-muted-foreground" /><SelectValue placeholder="Horário" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Todos Horários</SelectItem>
+                        {timeTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
-          <Button 
-            variant={activeFiltersCount > 0 ? "default" : "outline"}
-            className="md:w-auto w-full flex items-center gap-2"
-            onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
-          >
-            <Filter className="w-4 h-4" />
-            Filtros {activeFiltersCount > 0 && `(${activeFiltersCount})`}
-            {showAdvancedFilters ? <ChevronUp className="w-4 h-4 ml-1" /> : <ChevronDown className="w-4 h-4 ml-1" />}
-          </Button>
-        </div>
-        
-        {/* Filtros Avançados Expansíveis */}
-        <AnimatePresence>
-          {showAdvancedFilters && (
-            <motion.div 
-              initial={{ height: 0, opacity: 0 }} 
-              animate={{ height: 'auto', opacity: 1 }} 
-              exit={{ height: 0, opacity: 0 }}
-              className="overflow-hidden"
-            >
-              <div className="pt-4 mt-4 border-t border-border grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
-                <div className="relative w-full">
-                  <div className="flex items-center gap-2 bg-background border border-input rounded-md px-3 h-10">
-                    <User className="w-4 h-4 text-muted-foreground shrink-0" />
-                    {selectedEmployee ? (
-                      <div className="flex items-center gap-2 flex-1 min-w-0">
-                        {selectedEmployee.foto_url ? (
-                          <img src={selectedEmployee.foto_url} className="w-6 h-6 rounded-full object-cover border border-border" alt="" />
-                        ) : (
-                          <div className="w-6 h-6 rounded-full bg-primary/10 flex items-center justify-center text-primary text-[10px] font-bold">{selectedEmployee.nome.charAt(0)}</div>
-                        )}
-                        <span className="text-sm font-medium truncate">{selectedEmployee.nome}</span>
-                        <button onClick={() => { setSelectedEmployee(null); setEmployeeSearch(''); }} className="ml-auto text-muted-foreground hover:text-foreground">
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <input type="text" placeholder="Filtrar por funcionário..." value={employeeSearch}
-                        onChange={e => { setEmployeeSearch(e.target.value); setShowEmpDropdown(true); }}
-                        onFocus={() => setShowEmpDropdown(true)}
-                        className="bg-transparent text-sm outline-none w-full placeholder:text-muted-foreground" />
-                    )}
-                  </div>
-                  {showEmpDropdown && filteredSearchEmps.length > 0 && !selectedEmployee && (
-                    <div className="absolute top-full left-0 right-0 mt-1 bg-card border border-border rounded-lg shadow-xl z-50 max-h-60 overflow-y-auto">
-                      {filteredSearchEmps.map(f => (
-                        <button key={f.id} onClick={() => { setSelectedEmployee(f); setEmployeeSearch(''); setShowEmpDropdown(false); }}
-                          className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-muted transition-colors text-left">
-                          {f.foto_url ? (
-                            <img src={f.foto_url} className="w-7 h-7 rounded-full object-cover border border-border" alt="" />
-                          ) : (
-                            <div className="w-7 h-7 rounded-full bg-primary/10 flex items-center justify-center text-primary text-xs font-bold">{f.nome.charAt(0)}</div>
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium truncate">{f.nome}</p>
-                            <p className="text-[10px] text-muted-foreground">{f.cargo}{f.letra ? ` · Letra ${f.letra}` : ''}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <Select value={equipmentFilter} onValueChange={setEquipmentFilter}>
-                  <SelectTrigger className="bg-background"><Filter className="w-4 h-4 mr-2 text-muted-foreground" /><SelectValue placeholder="Equipamento" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Todos Equipamentos</SelectItem>
-                    {equipmentTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-
-                <Select value={locationFilter} onValueChange={setLocationFilter}>
-                  <SelectTrigger className="bg-background"><MapPin className="w-4 h-4 mr-2 text-muted-foreground" /><SelectValue placeholder="Local" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Todos Locais</SelectItem>
-                    {locationTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-
-                <Select value={plateFilter} onValueChange={setPlateFilter}>
-                  <SelectTrigger className="bg-background"><Truck className="w-4 h-4 mr-2 text-muted-foreground" /><SelectValue placeholder="Placa/TAG" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Todas as Placas</SelectItem>
-                    {plateTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-
-                <Select value={timeFilter} onValueChange={setTimeFilter}>
-                  <SelectTrigger className="bg-background"><Clock className="w-4 h-4 mr-2 text-muted-foreground" /><SelectValue placeholder="Horário" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Todos Horários</SelectItem>
-                    {timeTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                  </SelectContent>
-                </Select>
+          {selectedEmployee && (
+            <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} className="glass-card rounded-xl p-4 border-l-4 border-l-primary flex items-center gap-4">
+              {selectedEmployee.foto_url ? (
+                <img src={selectedEmployee.foto_url} className="w-10 h-10 rounded-full object-cover border-2 border-primary/30" alt="" />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold">{selectedEmployee.nome.charAt(0)}</div>
+              )}
+              <div className="flex-1 min-w-0">
+                <p className="font-bold text-foreground">{selectedEmployee.nome}</p>
+                <p className="text-sm text-muted-foreground">{selectedEmployee.cargo}</p>
               </div>
+              <button onClick={() => navigate(`/funcionario/${selectedEmployee.id}`)} className="flex items-center gap-1.5 text-xs text-primary hover:underline font-medium shrink-0">
+                <Eye className="w-3.5 h-3.5" /> Ver Perfil
+              </button>
             </motion.div>
           )}
-        </AnimatePresence>
-      </div>
-
-      {selectedEmployee && (
-        <motion.div initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} className="glass-card rounded-xl p-4 border-l-4 border-l-primary flex items-center gap-4">
-          {selectedEmployee.foto_url ? (
-            <img src={selectedEmployee.foto_url} className="w-10 h-10 rounded-full object-cover border-2 border-primary/30" alt="" />
-          ) : (
-            <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold">{selectedEmployee.nome.charAt(0)}</div>
-          )}
-          <div className="flex-1 min-w-0">
-            <p className="font-bold text-foreground">{selectedEmployee.nome}</p>
-            <p className="text-sm text-muted-foreground">{selectedEmployee.cargo}</p>
-          </div>
-          <button onClick={() => navigate(`/funcionario/${selectedEmployee.id}`)} className="flex items-center gap-1.5 text-xs text-primary hover:underline font-medium shrink-0">
-            <Eye className="w-3.5 h-3.5" /> Ver Perfil
-          </button>
-        </motion.div>
-      )}
         </>
       )}
-            {/* --- DASHBOARD TABS --- */}
+      {/* --- DASHBOARD TABS --- */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full mb-8">
         <TabsList className="w-full justify-start h-auto flex-wrap p-1.5 bg-muted/30 rounded-xl mb-6 border border-border">
           <TabsTrigger value="visao-geral" className="px-5 py-2.5 text-sm font-semibold rounded-lg data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm transition-all flex items-center gap-2">
@@ -1646,9 +1666,9 @@ export default function Eventos() {
 
         {/* 1. VISÃO GERAL */}
         <TabsContent value="visao-geral" className="mt-0 focus-visible:outline-none focus-visible:ring-0">
-          
+
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
-            <Card 
+            <Card
               className={`relative overflow-hidden cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300 border-none ${typeFilter === 'all' ? 'bg-primary/10 ring-2 ring-primary ring-offset-2' : 'bg-gradient-to-br from-primary/5 to-transparent'} group`}
               onClick={() => { setTypeFilter('all'); scrollToTable(); }}
             >
@@ -1659,7 +1679,7 @@ export default function Eventos() {
                   <div>
                     <p className="text-xs text-muted-foreground font-bold uppercase tracking-wider">Total de Eventos</p>
                     <p className="text-4xl font-black text-foreground mt-2">{analytics.total}</p>
-                    <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1.5 font-medium"><Calendar className="w-3.5 h-3.5"/> no período selecionado</p>
+                    <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1.5 font-medium"><Calendar className="w-3.5 h-3.5" /> no período selecionado</p>
                   </div>
                   <div className="p-3 bg-primary/10 rounded-xl text-primary">
                     <Activity className="w-6 h-6" />
@@ -1667,8 +1687,8 @@ export default function Eventos() {
                 </div>
               </CardContent>
             </Card>
-            
-            <Card 
+
+            <Card
               className={`relative overflow-hidden cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300 border-none ${typeFilter === 'Material' ? 'bg-blue-500/10 ring-2 ring-blue-500 ring-offset-2' : 'bg-gradient-to-br from-blue-500/5 to-transparent'} group`}
               onClick={() => { setTypeFilter('Material'); scrollToTable(); }}
             >
@@ -1691,7 +1711,7 @@ export default function Eventos() {
               </CardContent>
             </Card>
 
-            <Card 
+            <Card
               className={`relative overflow-hidden cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300 border-none ${typeFilter === 'Meio Ambiente' ? 'bg-emerald-500/10 ring-2 ring-emerald-500 ring-offset-2' : 'bg-gradient-to-br from-emerald-500/5 to-transparent'} group`}
               onClick={() => { setTypeFilter('Meio Ambiente'); scrollToTable(); }}
             >
@@ -1714,7 +1734,7 @@ export default function Eventos() {
               </CardContent>
             </Card>
 
-            <Card 
+            <Card
               className={`relative overflow-hidden cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300 border-none ${typeFilter === 'Médico' ? 'bg-destructive/10 ring-2 ring-destructive ring-offset-2' : 'bg-gradient-to-br from-destructive/5 to-transparent'} group`}
               onClick={() => { setTypeFilter('Médico'); scrollToTable(); }}
             >
@@ -1737,7 +1757,7 @@ export default function Eventos() {
               </CardContent>
             </Card>
 
-            <Card 
+            <Card
               className="relative overflow-hidden cursor-default border-none bg-gradient-to-br from-[hsl(var(--success))]/5 to-transparent group"
             >
               <div className="absolute top-0 left-0 w-1.5 h-full bg-[hsl(var(--success))]" />
@@ -1749,7 +1769,7 @@ export default function Eventos() {
                     <p className="text-4xl font-black text-foreground mt-2">
                       {analytics.monthTrend.length ? (analytics.total / analytics.monthTrend.length).toFixed(1) : 0}
                     </p>
-                    <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1.5 font-medium"><LucideLineChart className="w-3.5 h-3.5"/> eventos/mês</p>
+                    <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1.5 font-medium"><LucideLineChart className="w-3.5 h-3.5" /> eventos/mês</p>
                   </div>
                   <div className="p-3 bg-[hsl(var(--success))]/10 rounded-xl text-[hsl(var(--success))]">
                     <Zap className="w-6 h-6" />
@@ -1842,16 +1862,16 @@ export default function Eventos() {
                   <ExpandableChart title="Principais Locais">
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
-                        <Pie 
-                          data={analytics.topLocations} 
-                          dataKey="value" 
-                          nameKey="name" 
-                          cx="50%" 
-                          cy="50%" 
-                          innerRadius="55%" 
-                          outerRadius="80%" 
+                        <Pie
+                          data={analytics.topLocations}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius="55%"
+                          outerRadius="80%"
                           paddingAngle={4}
-                          label={({ percent }) => `${(percent * 100).toFixed(0)}%`} 
+                          label={({ percent }) => `${(percent * 100).toFixed(0)}%`}
                           labelLine={false}
                         >
                           {analytics.topLocations.map((entry, i) => (
@@ -2096,7 +2116,7 @@ export default function Eventos() {
               <CardHeader className="pb-2">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <CardTitle className="text-sm font-semibold flex items-center gap-2">
-                    <Activity className="w-4 h-4 text-primary" /> 
+                    <Activity className="w-4 h-4 text-primary" />
                     Evolução Eventos Materiais por Letra (Histórico Completo)
                   </CardTitle>
                   <div className="flex items-center gap-2">
@@ -2118,7 +2138,7 @@ export default function Eventos() {
               <CardContent>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-2 mt-2">
                   {/* Mensal */}
-                  <div 
+                  <div
                     onClick={() => setEvolutionPeriod('mensal')}
                     className={`cursor-pointer rounded-xl p-4 border relative overflow-hidden group hover:shadow-md transition-all ${evolutionPeriod === 'mensal' ? 'bg-gradient-to-br from-blue-500/10 to-blue-600/5 border-blue-500/50 ring-1 ring-blue-500/20' : 'bg-muted/30 border-border hover:bg-blue-500/5'}`}
                   >
@@ -2131,9 +2151,9 @@ export default function Eventos() {
                     <div className="mt-3 flex items-center justify-between text-xs font-medium">
                       <div className="flex items-center gap-1.5">
                         {analytics.consolidations.mensal.trend > 0 ? (
-                          <span className="text-red-500 bg-red-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingUp className="w-3 h-3 mr-1"/> +{analytics.consolidations.mensal.trend}%</span>
+                          <span className="text-red-500 bg-red-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingUp className="w-3 h-3 mr-1" /> +{analytics.consolidations.mensal.trend}%</span>
                         ) : analytics.consolidations.mensal.trend < 0 ? (
-                          <span className="text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingDown className="w-3 h-3 mr-1"/> {analytics.consolidations.mensal.trend}%</span>
+                          <span className="text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingDown className="w-3 h-3 mr-1" /> {analytics.consolidations.mensal.trend}%</span>
                         ) : (
                           <span className="text-muted-foreground bg-muted px-1.5 py-0.5 rounded">— 0%</span>
                         )}
@@ -2144,7 +2164,7 @@ export default function Eventos() {
                   </div>
 
                   {/* Trimestral */}
-                  <div 
+                  <div
                     onClick={() => setEvolutionPeriod('trimestral')}
                     className={`cursor-pointer rounded-xl p-4 border relative overflow-hidden group hover:shadow-md transition-all ${evolutionPeriod === 'trimestral' ? 'bg-gradient-to-br from-indigo-500/10 to-indigo-600/5 border-indigo-500/50 ring-1 ring-indigo-500/20' : 'bg-muted/30 border-border hover:bg-indigo-500/5'}`}
                   >
@@ -2157,9 +2177,9 @@ export default function Eventos() {
                     <div className="mt-3 flex items-center justify-between text-xs font-medium">
                       <div className="flex items-center gap-1.5">
                         {analytics.consolidations.trimestral.trend > 0 ? (
-                          <span className="text-red-500 bg-red-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingUp className="w-3 h-3 mr-1"/> +{analytics.consolidations.trimestral.trend}%</span>
+                          <span className="text-red-500 bg-red-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingUp className="w-3 h-3 mr-1" /> +{analytics.consolidations.trimestral.trend}%</span>
                         ) : analytics.consolidations.trimestral.trend < 0 ? (
-                          <span className="text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingDown className="w-3 h-3 mr-1"/> {analytics.consolidations.trimestral.trend}%</span>
+                          <span className="text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingDown className="w-3 h-3 mr-1" /> {analytics.consolidations.trimestral.trend}%</span>
                         ) : (
                           <span className="text-muted-foreground bg-muted px-1.5 py-0.5 rounded">— 0%</span>
                         )}
@@ -2170,7 +2190,7 @@ export default function Eventos() {
                   </div>
 
                   {/* Semestral */}
-                  <div 
+                  <div
                     onClick={() => setEvolutionPeriod('semestral')}
                     className={`cursor-pointer rounded-xl p-4 border relative overflow-hidden group hover:shadow-md transition-all ${evolutionPeriod === 'semestral' ? 'bg-gradient-to-br from-violet-500/10 to-violet-600/5 border-violet-500/50 ring-1 ring-violet-500/20' : 'bg-muted/30 border-border hover:bg-violet-500/5'}`}
                   >
@@ -2183,9 +2203,9 @@ export default function Eventos() {
                     <div className="mt-3 flex items-center justify-between text-xs font-medium">
                       <div className="flex items-center gap-1.5">
                         {analytics.consolidations.semestral.trend > 0 ? (
-                          <span className="text-red-500 bg-red-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingUp className="w-3 h-3 mr-1"/> +{analytics.consolidations.semestral.trend}%</span>
+                          <span className="text-red-500 bg-red-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingUp className="w-3 h-3 mr-1" /> +{analytics.consolidations.semestral.trend}%</span>
                         ) : analytics.consolidations.semestral.trend < 0 ? (
-                          <span className="text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingDown className="w-3 h-3 mr-1"/> {analytics.consolidations.semestral.trend}%</span>
+                          <span className="text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded flex items-center"><TrendingDown className="w-3 h-3 mr-1" /> {analytics.consolidations.semestral.trend}%</span>
                         ) : (
                           <span className="text-muted-foreground bg-muted px-1.5 py-0.5 rounded">— 0%</span>
                         )}
@@ -2321,10 +2341,10 @@ export default function Eventos() {
             </Card>
           </div>
         </TabsContent>
-{/* 3. SAÚDE & SEGURANÇA (SST) */}
+        {/* 3. SAÚDE & SEGURANÇA (SST) */}
         <TabsContent value="sst" className="mt-0 focus-visible:outline-none focus-visible:ring-0">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-            <Card 
+            <Card
               className={`relative overflow-hidden cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300 border-none ${typeFilter === 'Meio Ambiente' ? 'bg-emerald-500/10 ring-2 ring-emerald-500 ring-offset-2' : 'bg-gradient-to-br from-emerald-500/5 to-transparent'} group`}
               onClick={() => { setTypeFilter('Meio Ambiente'); scrollToTable(); }}
             >
@@ -2347,7 +2367,7 @@ export default function Eventos() {
               </CardContent>
             </Card>
 
-            <Card 
+            <Card
               className={`relative overflow-hidden cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all duration-300 border-none ${typeFilter === 'Médico' ? 'bg-red-500/10 ring-2 ring-red-500 ring-offset-2' : 'bg-gradient-to-br from-red-500/5 to-transparent'} group`}
               onClick={() => { setTypeFilter('Médico'); scrollToTable(); }}
             >
@@ -2415,7 +2435,7 @@ export default function Eventos() {
                 <CardTitle className="text-sm font-semibold flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-destructive" /> Danos Materiais
                   <span className="ml-auto text-xs font-normal bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 px-2 py-0.5 rounded-full">
-                    {analytics.danosData.find((d: {name:string}) => d.name.startsWith('Com Danos'))?.['value' as keyof typeof analytics.danosData[0]] ?? 0} com danos
+                    {analytics.danosData.find((d: { name: string }) => d.name.startsWith('Com Danos'))?.['value' as keyof typeof analytics.danosData[0]] ?? 0} com danos
                   </span>
                 </CardTitle>
               </CardHeader>
@@ -2447,7 +2467,7 @@ export default function Eventos() {
                 <CardTitle className="text-sm font-semibold flex items-center gap-2">
                   Proporção de Afastamentos
                   <span className="ml-auto text-xs font-normal bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 px-2 py-0.5 rounded-full">
-                    {analytics.afastamentoData.find((d: {name:string}) => d.name.startsWith('Com Afastamento'))?.['value' as keyof typeof analytics.afastamentoData[0]] ?? 0} afastamentos
+                    {analytics.afastamentoData.find((d: { name: string }) => d.name.startsWith('Com Afastamento'))?.['value' as keyof typeof analytics.afastamentoData[0]] ?? 0} afastamentos
                   </span>
                 </CardTitle>
               </CardHeader>
@@ -2610,215 +2630,215 @@ export default function Eventos() {
         <Card id="events-table" className="scroll-mt-24">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-semibold flex items-center justify-between">
-            <span>
-              Registro de Eventos ({filtered.length})
-              {typeFilter !== 'all' && (
-                <span className={`ml-3 text-xs px-2 py-1 rounded-full ${typeFilter === 'Material' ? 'bg-blue-500/20 text-blue-600' : typeFilter === 'Meio Ambiente' ? 'bg-emerald-500/20 text-emerald-600' : 'bg-destructive/20 text-destructive-foreground'}`}>
-                  Filtro: {typeFilter === 'Material' ? 'Eventos Materiais' : typeFilter === 'Meio Ambiente' ? 'Eventos de Meio Ambiente' : 'Atendimentos Médicos'}
-                </span>
-              )}
-            </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="text-center py-12 text-muted-foreground text-sm">Nenhum evento encontrado.</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-[110px]">
-                      <div className="flex items-center justify-between">
-                        Data
-                        <Select value={dateFilter} onValueChange={setDateFilter}>
-                          <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
-                            <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="all">Todas</SelectItem>
-                            {dateTypes.map(t => <SelectItem key={t} value={t}>{t.split('-').reverse().join('/')}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </TableHead>
-                    <TableHead className="w-[80px]">
-                      <div className="flex items-center justify-between">
-                        Hora
-                        <Select value={timeFilter} onValueChange={setTimeFilter}>
-                          <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
-                            <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="all">Todas</SelectItem>
-                            {timeTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </TableHead>
-                    <TableHead className="w-[90px]">
-                      <div className="flex items-center justify-between">
-                        Letra
-                        <Select value={shiftFilter} onValueChange={setShiftFilter}>
-                          <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
-                            <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="all">Todas</SelectItem>
-                            <SelectItem value="A Dia">A Dia</SelectItem>
-                            <SelectItem value="A Noite">A Noite</SelectItem>
-                            <SelectItem value="B Dia">B Dia</SelectItem>
-                            <SelectItem value="B Noite">B Noite</SelectItem>
-                            <SelectItem value="ADM">ADM</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </TableHead>
-                    <TableHead>
-                      <div className="flex items-center justify-between gap-2 max-w-[150px]">
-                        Envolvido
-                        <Select value={involvedFilter} onValueChange={setInvolvedFilter}>
-                          <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
-                            <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="all">Todos</SelectItem>
-                            {involvedTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </TableHead>
-                    <TableHead className="hidden md:table-cell">
-                      <div className="flex items-center justify-between gap-2 max-w-[150px]">
-                        Equipamento
-                        <Select value={equipmentFilter} onValueChange={setEquipmentFilter}>
-                          <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
-                            <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="all">Todos</SelectItem>
-                            {equipmentTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </TableHead>
-                    <TableHead className="hidden lg:table-cell">
-                      <div className="flex items-center justify-between gap-2 max-w-[100px]">
-                        Placa
-                        <Select value={plateFilter} onValueChange={setPlateFilter}>
-                          <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
-                            <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="all">Todas</SelectItem>
-                            {plateTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </TableHead>
-                    <TableHead className="hidden sm:table-cell">
-                      <div className="flex items-center justify-between gap-2 max-w-[150px]">
-                        Local
-                        <Select value={locationFilter} onValueChange={setLocationFilter}>
-                          <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
-                            <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="all">Todos</SelectItem>
-                            {locationTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </TableHead>
-                    <TableHead className="text-right">Ações</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filtered.slice(0, 100).map((ev) => {
-                    const isMedical = ev.location?.toUpperCase().includes('ATENDIMENTO MÉDICO') || ev.location?.toUpperCase().includes('PROBLEMA PARTICULAR') || ev.atendimento_medico || ev.atestado || ev.afastamento || !!ev.cid || ev.categoria_evento === 'Médico';
-                    const cat = ev.categoria_evento || (isMedical ? 'Médico' : 'Material');
+              <span>
+                Registro de Eventos ({filtered.length})
+                {typeFilter !== 'all' && (
+                  <span className={`ml-3 text-xs px-2 py-1 rounded-full ${typeFilter === 'Material' ? 'bg-blue-500/20 text-blue-600' : typeFilter === 'Meio Ambiente' ? 'bg-emerald-500/20 text-emerald-600' : 'bg-destructive/20 text-destructive-foreground'}`}>
+                    Filtro: {typeFilter === 'Material' ? 'Eventos Materiais' : typeFilter === 'Meio Ambiente' ? 'Eventos de Meio Ambiente' : 'Atendimentos Médicos'}
+                  </span>
+                )}
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {loading ? (
+              <div className="flex items-center justify-center py-12">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="text-center py-12 text-muted-foreground text-sm">Nenhum evento encontrado.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[110px]">
+                        <div className="flex items-center justify-between">
+                          Data
+                          <Select value={dateFilter} onValueChange={setDateFilter}>
+                            <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
+                              <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">Todas</SelectItem>
+                              {dateTypes.map(t => <SelectItem key={t} value={t}>{t.split('-').reverse().join('/')}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </TableHead>
+                      <TableHead className="w-[80px]">
+                        <div className="flex items-center justify-between">
+                          Hora
+                          <Select value={timeFilter} onValueChange={setTimeFilter}>
+                            <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
+                              <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">Todas</SelectItem>
+                              {timeTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </TableHead>
+                      <TableHead className="w-[90px]">
+                        <div className="flex items-center justify-between">
+                          Letra
+                          <Select value={shiftFilter} onValueChange={setShiftFilter}>
+                            <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
+                              <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">Todas</SelectItem>
+                              <SelectItem value="A Dia">A Dia</SelectItem>
+                              <SelectItem value="A Noite">A Noite</SelectItem>
+                              <SelectItem value="B Dia">B Dia</SelectItem>
+                              <SelectItem value="B Noite">B Noite</SelectItem>
+                              <SelectItem value="ADM">ADM</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </TableHead>
+                      <TableHead>
+                        <div className="flex items-center justify-between gap-2 max-w-[150px]">
+                          Envolvido
+                          <Select value={involvedFilter} onValueChange={setInvolvedFilter}>
+                            <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
+                              <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">Todos</SelectItem>
+                              {involvedTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </TableHead>
+                      <TableHead className="hidden md:table-cell">
+                        <div className="flex items-center justify-between gap-2 max-w-[150px]">
+                          Equipamento
+                          <Select value={equipmentFilter} onValueChange={setEquipmentFilter}>
+                            <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
+                              <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">Todos</SelectItem>
+                              {equipmentTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </TableHead>
+                      <TableHead className="hidden lg:table-cell">
+                        <div className="flex items-center justify-between gap-2 max-w-[100px]">
+                          Placa
+                          <Select value={plateFilter} onValueChange={setPlateFilter}>
+                            <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
+                              <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">Todas</SelectItem>
+                              {plateTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </TableHead>
+                      <TableHead className="hidden sm:table-cell">
+                        <div className="flex items-center justify-between gap-2 max-w-[150px]">
+                          Local
+                          <Select value={locationFilter} onValueChange={setLocationFilter}>
+                            <SelectTrigger className="h-6 w-6 p-0 border-0 bg-transparent shadow-none focus:ring-0 [&>svg:not(:first-child)]:hidden">
+                              <Filter className="w-4 h-4 text-muted-foreground hover:text-foreground cursor-pointer" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">Todos</SelectItem>
+                              {locationTypes.map(t => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </TableHead>
+                      <TableHead className="text-right">Ações</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filtered.slice(0, 100).map((ev) => {
+                      const isMedical = ev.location?.toUpperCase().includes('ATENDIMENTO MÉDICO') || ev.location?.toUpperCase().includes('PROBLEMA PARTICULAR') || ev.atendimento_medico || ev.atestado || ev.afastamento || !!ev.cid || ev.categoria_evento === 'Médico';
+                      const cat = ev.categoria_evento || (isMedical ? 'Médico' : 'Material');
 
-                    const rowBgClass = cat === 'Médico' 
-                      ? 'bg-red-500/10 hover:bg-red-500/20 border-l-4 border-l-red-500' 
-                      : cat === 'Meio Ambiente'
-                      ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-l-4 border-l-emerald-500'
-                      : 'bg-blue-500/10 hover:bg-blue-500/20 border-l-4 border-l-blue-500';
+                      const rowBgClass = cat === 'Médico'
+                        ? 'bg-red-500/10 hover:bg-red-500/20 border-l-4 border-l-red-500'
+                        : cat === 'Meio Ambiente'
+                          ? 'bg-emerald-500/10 hover:bg-emerald-500/20 border-l-4 border-l-emerald-500'
+                          : 'bg-blue-500/10 hover:bg-blue-500/20 border-l-4 border-l-blue-500';
 
-                    const expandBgClass = cat === 'Médico'
-                      ? 'bg-red-500/15 border-l-4 border-l-red-500'
-                      : cat === 'Meio Ambiente'
-                      ? 'bg-emerald-500/15 border-l-4 border-l-emerald-500'
-                      : 'bg-blue-500/15 border-l-4 border-l-blue-500';
+                      const expandBgClass = cat === 'Médico'
+                        ? 'bg-red-500/15 border-l-4 border-l-red-500'
+                        : cat === 'Meio Ambiente'
+                          ? 'bg-emerald-500/15 border-l-4 border-l-emerald-500'
+                          : 'bg-blue-500/15 border-l-4 border-l-blue-500';
 
-                    return (
-                    <Fragment key={ev.id}>
-                      <TableRow className={`cursor-pointer transition-colors ${rowBgClass}`} onClick={() => setExpandedRow(expandedRow === ev.id ? null : ev.id)}>
-                        <TableCell className="text-xs font-medium">{new Date(ev.event_date + 'T12:00').toLocaleDateString('pt-BR')}</TableCell>
-                        <TableCell className="text-xs">{formatTime(ev.event_time)}</TableCell>
-                        <TableCell className="text-xs text-center font-bold">
-                          {ev.shift || '—'}
-                        </TableCell>
-                        <TableCell className="text-xs font-medium">{ev.involved_name}</TableCell>
-                        <TableCell className="text-xs hidden md:table-cell">
-                          {ev.equipment && ev.equipment !== 'NA' ? (
-                            <Badge variant="secondary" className="text-[10px]">{ev.equipment}</Badge>
-                          ) : <span className="text-muted-foreground">—</span>}
-                        </TableCell>
-                        <TableCell className="text-xs hidden md:table-cell">{ev.plate_tag || '—'}</TableCell>
-                        <TableCell className="text-xs hidden lg:table-cell truncate max-w-[200px]" title={ev.location}>{ev.location || '—'}</TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-1">
-                            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={(e) => { e.stopPropagation(); setDetailEvent(ev); }}>
-                              <Eye className="w-3.5 h-3.5" />
-                            </Button>
-                            {canEdit('eventos') && (
-                              <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500 hover:text-blue-700 hover:bg-blue-50" onClick={(e) => { e.stopPropagation(); openEditModal(ev); }}>
-                                <Pencil className="w-3.5 h-3.5" />
-                              </Button>
-                            )}
-                            {canDelete('eventos') && (
-                              <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteEvent(ev); }}>
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </Button>
-                            )}
-                            {expandedRow === ev.id ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                      <AnimatePresence>
-                        {expandedRow === ev.id && (
-                          <TableRow key={`${ev.id}-expand`}>
-                            <TableCell colSpan={8} className={`p-4 ${expandBgClass}`}>
-                              <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-                                <p className="text-xs text-foreground leading-relaxed font-medium">{ev.description}</p>
-                                <div className="flex flex-wrap gap-4 mt-3 text-[11px] text-muted-foreground">
-                                  {ev.day_of_week && <span>📅 {ev.day_of_week}</span>}
-                                  {ev.supervisor && <span>👤 Enc.: {ev.supervisor}</span>}
-                                  {ev.tecnico_seguranca && <span>🛡️ Tec. Seg.: {ev.tecnico_seguranca}</span>}
-                                  {ev.shift && <span>🔄 Turno: {ev.shift}</span>}
-                                  {ev.contract && <span>📋 Contrato: {ev.contract}</span>}
-                                </div>
-                              </motion.div>
+                      return (
+                        <Fragment key={ev.id}>
+                          <TableRow className={`cursor-pointer transition-colors ${rowBgClass}`} onClick={() => setExpandedRow(expandedRow === ev.id ? null : ev.id)}>
+                            <TableCell className="text-xs font-medium">{new Date(ev.event_date + 'T12:00').toLocaleDateString('pt-BR')}</TableCell>
+                            <TableCell className="text-xs">{formatTime(ev.event_time)}</TableCell>
+                            <TableCell className="text-xs text-center font-bold">
+                              {ev.shift || '—'}
+                            </TableCell>
+                            <TableCell className="text-xs font-medium">{ev.involved_name}</TableCell>
+                            <TableCell className="text-xs hidden md:table-cell">
+                              {ev.equipment && ev.equipment !== 'NA' ? (
+                                <Badge variant="secondary" className="text-[10px]">{ev.equipment}</Badge>
+                              ) : <span className="text-muted-foreground">—</span>}
+                            </TableCell>
+                            <TableCell className="text-xs hidden md:table-cell">{ev.plate_tag || '—'}</TableCell>
+                            <TableCell className="text-xs hidden lg:table-cell truncate max-w-[200px]" title={ev.location}>{ev.location || '—'}</TableCell>
+                            <TableCell>
+                              <div className="flex items-center gap-1">
+                                <Button variant="ghost" size="icon" className="h-7 w-7" onClick={(e) => { e.stopPropagation(); setDetailEvent(ev); }}>
+                                  <Eye className="w-3.5 h-3.5" />
+                                </Button>
+                                {canEdit('eventos') && (
+                                  <Button variant="ghost" size="icon" className="h-7 w-7 text-blue-500 hover:text-blue-700 hover:bg-blue-50" onClick={(e) => { e.stopPropagation(); openEditModal(ev); }}>
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </Button>
+                                )}
+                                {canDelete('eventos') && (
+                                  <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteEvent(ev); }}>
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </Button>
+                                )}
+                                {expandedRow === ev.id ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
+                              </div>
                             </TableCell>
                           </TableRow>
-                        )}
-                      </AnimatePresence>
-                    </Fragment>
-                  );
-                })}
-                </TableBody>
-              </Table>
-              {filtered.length > 100 && (
-                <p className="text-xs text-center text-muted-foreground py-3">Exibindo 100 de {filtered.length} eventos. Use filtros para refinar.</p>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                          <AnimatePresence>
+                            {expandedRow === ev.id && (
+                              <TableRow key={`${ev.id}-expand`}>
+                                <TableCell colSpan={8} className={`p-4 ${expandBgClass}`}>
+                                  <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
+                                    <p className="text-xs text-foreground leading-relaxed font-medium">{ev.description}</p>
+                                    <div className="flex flex-wrap gap-4 mt-3 text-[11px] text-muted-foreground">
+                                      {ev.day_of_week && <span>📅 {ev.day_of_week}</span>}
+                                      {ev.supervisor && <span>👤 Enc.: {ev.supervisor}</span>}
+                                      {ev.tecnico_seguranca && <span>🛡️ Tec. Seg.: {ev.tecnico_seguranca}</span>}
+                                      {ev.shift && <span>🔄 Turno: {ev.shift}</span>}
+                                      {ev.contract && <span>📋 Contrato: {ev.contract}</span>}
+                                    </div>
+                                  </motion.div>
+                                </TableCell>
+                              </TableRow>
+                            )}
+                          </AnimatePresence>
+                        </Fragment>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+                {filtered.length > 100 && (
+                  <p className="text-xs text-center text-muted-foreground py-3">Exibindo 100 de {filtered.length} eventos. Use filtros para refinar.</p>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       )}
 
       {/* Detail dialog */}

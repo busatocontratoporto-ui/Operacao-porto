@@ -160,7 +160,8 @@ const TURNO_LABELS: Record<string, string> = {
 };
 
 const PONTO_STATUS_LABELS: Record<string, string> = {
-  presente: 'Presente',
+  presente: 'Hora Extra',
+  presenca: 'Hora Extra',
   falta: 'Falta Injustificada',
   falta_injustificada: 'Falta Injustificada',
   falta_justificada: 'Falta Justificada',
@@ -171,7 +172,8 @@ const PONTO_STATUS_LABELS: Record<string, string> = {
 };
 
 const PONTO_STATUS_COLORS: Record<string, string> = {
-  presente: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20',
+  presente: 'bg-purple-500/10 text-purple-700 border-purple-500/20',
+  presenca: 'bg-purple-500/10 text-purple-700 border-purple-500/20',
   falta: 'bg-destructive/10 text-destructive border-destructive/20',
   falta_injustificada: 'bg-destructive/10 text-destructive border-destructive/20',
   falta_justificada: 'bg-amber-500/10 text-amber-700 border-amber-500/20',

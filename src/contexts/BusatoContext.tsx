@@ -29,6 +29,7 @@ import {
   type RegistroOperacional,
   type CadastrosData,
 } from "@/lib/busato-service";
+import { loadGestaoEquipamentos } from "@/lib/equipamentos-service";
 
 export function formatBrDate(iso?: string | null) {
   if (!iso || !iso.includes("-")) return iso || "";
@@ -702,6 +703,7 @@ export function BusatoProvider({ children }: { children: React.ReactNode }) {
           setApontamentoData={setApontamentoData}
           apontamentoRegistros={apontamentoRegistros}
           cdData={cdData}
+          cadastros={cadastros}
           filters={filters}
           setFilters={setFilters}
           refreshAll={refreshAll}
@@ -742,6 +744,7 @@ function GlobalModals({
   setApontamentoData,
   apontamentoRegistros,
   cdData,
+  cadastros,
   filters,
   setFilters,
   refreshAll,
@@ -759,6 +762,7 @@ function GlobalModals({
     return (
       <FichaAtendimentoModal
         rec={rec}
+        cadastros={cadastros}
         closeModal={closeModal}
         refreshAll={refreshAll}
         showToast={showToast}
@@ -838,6 +842,7 @@ function GlobalModals({
     return (
       <NewEntryModal
         defaultDate={apontamentoData}
+        cadastros={cadastros}
         closeModal={closeModal}
         setApontamentoData={setApontamentoData}
         filters={filters}
@@ -910,12 +915,34 @@ function GlobalModals({
 
 function FichaAtendimentoModal({
   rec,
+  cadastros,
   closeModal,
   refreshAll,
   showToast,
   openStartStopModal,
   openCloseStopModal,
 }: any) {
+  const [fleetOptions, setFleetOptions] = useState<any[]>(cadastros?.equipamentos || []);
+  useEffect(() => {
+    if (cadastros?.equipamentos?.length) {
+      setFleetOptions(cadastros.equipamentos);
+    } else {
+      loadGestaoEquipamentos().then((g) => {
+        if (g.equipamentos.length) {
+          setFleetOptions(
+            g.equipamentos.map((e) => ({
+              placa: e.placa,
+              teTag: e.teTag,
+              tipoEquipamento: e.tipoFamiliaCCO,
+              equipamentoNome: `${e.descricao || e.tipoImplemento} — ${e.modelo} (${e.teTag})`,
+              setor: e.setor,
+              status: e.situacao === "Inativo" ? "INATIVO" : "ATIVO",
+            }))
+          );
+        }
+      });
+    }
+  }, [cadastros?.equipamentos]);
   const [statusApresentacao, setStatusApresentacao] = useState(rec.statusApresentacao || "NO_HORARIO");
   const [horaProg, setHoraProg] = useState(rec.horarioProgramadoApresentacao || "07:00");
   const [horaReal, setHoraReal] = useState(rec.horarioApresentacao || "07:00");
@@ -1186,23 +1213,44 @@ function FichaAtendimentoModal({
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <div>
-                <label style={{ fontSize: 11, color: "var(--text-secondary)" }}>PLACA PRINCIPAL *</label>
+                <label style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+                  PLACA PRINCIPAL (FROTA CADASTRADA) *
+                </label>
                 <input
                   type="text"
+                  list="cco-ficha-placas-list"
                   className="form-control"
                   value={placa}
-                  onChange={(e) => setPlaca(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value.toUpperCase();
+                    setPlaca(val);
+                    const matched = fleetOptions.find(
+                      (eq: any) => String(eq.placa || "").trim().toUpperCase() === val.trim()
+                    );
+                    if (matched?.equipamentoNome) setEquipNome(matched.equipamentoNome);
+                    if (matched?.operadorAtualNome) setOperador(String(matched.operadorAtualNome).toUpperCase());
+                  }}
                   required
                 />
+                <datalist id="cco-ficha-placas-list">
+                  {fleetOptions
+                    .filter((eq: any) => eq.status !== "INATIVO")
+                    .map((eq: any, idx: number) => (
+                      <option key={`${eq.placa}-${idx}`} value={eq.placa}>
+                        {eq.tipoEquipamento} — {eq.equipamentoNome || eq.teTag}
+                      </option>
+                    ))}
+                </datalist>
               </div>
               <div>
                 <label style={{ fontSize: 11, color: "var(--text-secondary)" }}>PLACA RESERVA</label>
                 <input
                   type="text"
+                  list="cco-ficha-placas-list"
                   className="form-control"
                   value={placaReserva}
-                  onChange={(e) => setPlacaReserva(e.target.value)}
-                  placeholder="Opcional"
+                  onChange={(e) => setPlacaReserva(e.target.value.toUpperCase())}
+                  placeholder="Opcional (Frota cadastrada)"
                 />
               </div>
             </div>
@@ -2257,6 +2305,7 @@ function QuickDesvioModal({ rec, closeModal, refreshAll, showToast }: any) {
 
 function NewEntryModal({
   defaultDate,
+  cadastros,
   closeModal,
   setApontamentoData,
   filters,
@@ -2264,6 +2313,50 @@ function NewEntryModal({
   refreshAll,
   showToast,
 }: any) {
+  const [fleetOptions, setFleetOptions] = useState<any[]>(cadastros?.equipamentos || []);
+  useEffect(() => {
+    if (cadastros?.equipamentos?.length) {
+      setFleetOptions(cadastros.equipamentos);
+    } else {
+      loadGestaoEquipamentos().then((g) => {
+        if (g.equipamentos.length) {
+          setFleetOptions(
+            g.equipamentos.map((e) => ({
+              placa: e.placa,
+              teTag: e.teTag,
+              tipoEquipamento: e.tipoFamiliaCCO,
+              equipamentoNome: `${e.descricao || e.tipoImplemento} — ${e.modelo} (${e.teTag})`,
+              setor: e.setor,
+              regimeHoras: e.regimeHoras,
+              operadorAtualNome: e.operadorAtualNome || "",
+              status: e.situacao === "Inativo" ? "INATIVO" : "ATIVO",
+            }))
+          );
+        }
+      });
+    }
+  }, [cadastros?.equipamentos]);
+
+  const applyRegisteredPlate = (plateStr: string) => {
+    const clean = plateStr.trim().toUpperCase();
+    setPlacaPrincipal(clean);
+    const matched = fleetOptions.find(
+      (eq: any) => String(eq.placa || "").trim().toUpperCase() === clean
+    );
+    if (matched) {
+      if (matched.tipoEquipamento) setTipoEquipamento(matched.tipoEquipamento);
+      if (matched.equipamentoNome) setEquipamentoNome(matched.equipamentoNome);
+      if (matched.operadorAtualNome) {
+        setOperador(String(matched.operadorAtualNome).toUpperCase());
+      }
+      if (matched.setor && ["MFE", "TPM", "EXTRA"].includes(matched.setor)) {
+        setSetor(matched.setor);
+      }
+      if (matched.regimeHoras && Number(matched.regimeHoras) >= 20) {
+        setRegimeHoras("24");
+      }
+    }
+  };
   const [data, setData] = useState(defaultDate || "2026-11-16");
   const [setor, setSetor] = useState("MFE");
   const [tipoEquipamento, setTipoEquipamento] = useState("Caminhão Pipa");
@@ -2375,18 +2468,60 @@ function NewEntryModal({
                 required
               />
             </div>
+            <div className="full-width">
+              <label style={{ fontSize: 11, color: "#0284c7", fontWeight: 800 }}>
+                🚜 ESCOLHER EQUIPAMENTO / PLACA CADASTRADA (GESTÃO EQUIPAMENTOS)
+              </label>
+              <select
+                className="form-control"
+                style={{ fontWeight: 700, borderColor: "rgba(2,132,199,0.45)" }}
+                value={
+                  fleetOptions.some(
+                    (eq: any) =>
+                      String(eq.placa || "").trim().toUpperCase() ===
+                      placaPrincipal.trim().toUpperCase()
+                  )
+                    ? placaPrincipal.trim().toUpperCase()
+                    : ""
+                }
+                onChange={(e) => {
+                  if (e.target.value) applyRegisteredPlate(e.target.value);
+                }}
+              >
+                <option value="">
+                  Selecione uma placa da Frota Porto ({fleetOptions.filter((eq: any) => eq.status !== "INATIVO").length} ativas)...
+                </option>
+                {fleetOptions
+                  .filter((eq: any) => eq.status !== "INATIVO")
+                  .map((eq: any, idx: number) => (
+                    <option key={`${eq.placa}-${idx}`} value={String(eq.placa || "").toUpperCase()}>
+                      {eq.placa} — {eq.tipoEquipamento || "Equipamento"} ({eq.equipamentoNome || eq.teTag || ""}){eq.operadorAtualNome ? ` • Op: ${eq.operadorAtualNome}` : ""}
+                    </option>
+                  ))}
+              </select>
+            </div>
             <div>
               <label style={{ fontSize: 11, color: "var(--text-secondary)" }}>
                 PLACA / TAG PRINCIPAL *
               </label>
               <input
                 type="text"
+                list="cco-newentry-placas-list"
                 className="form-control"
-                placeholder="Ex: TOO0B01 ou MC436"
+                placeholder="Ex: PPG9G01 ou MC-751"
                 value={placaPrincipal}
-                onChange={(e) => setPlacaPrincipal(e.target.value)}
+                onChange={(e) => applyRegisteredPlate(e.target.value)}
                 required
               />
+              <datalist id="cco-newentry-placas-list">
+                {fleetOptions
+                  .filter((eq: any) => eq.status !== "INATIVO")
+                  .map((eq: any, idx: number) => (
+                    <option key={`${eq.placa}-dl-${idx}`} value={eq.placa}>
+                      {eq.tipoEquipamento} — {eq.equipamentoNome || eq.teTag}
+                    </option>
+                  ))}
+              </datalist>
             </div>
             <div>
               <label style={{ fontSize: 11, color: "var(--text-secondary)" }}>
@@ -2394,10 +2529,11 @@ function NewEntryModal({
               </label>
               <input
                 type="text"
+                list="cco-newentry-placas-list"
                 className="form-control"
-                placeholder="Opcional (ex: MC501)"
+                placeholder="Opcional (Frota cadastrada)"
                 value={placaReserva}
-                onChange={(e) => setPlacaReserva(e.target.value)}
+                onChange={(e) => setPlacaReserva(e.target.value.toUpperCase())}
               />
             </div>
             <div>

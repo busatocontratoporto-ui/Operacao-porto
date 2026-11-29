@@ -5,7 +5,7 @@ import {
   Users, Shield, LogOut, AlertTriangle,
   Briefcase, FileWarning, Activity,
   Clock, Truck, Wrench, PanelLeftClose, PanelLeftOpen, FileSpreadsheet, Stethoscope, Palmtree,
-  Calculator, Gauge, ArrowLeftRight
+  Calculator, Gauge, ArrowLeftRight, BarChart3
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/contexts/AuthContext';
@@ -46,6 +46,14 @@ const navGroups: NavGroup[] = [
       { to: '/cco/medicao', icon: Truck, label: 'Boletim de Medição por Placa', key: 'cco_medicao' },
       { to: '/cco/relatorios', icon: Wrench, label: 'Histórico & Exportação', key: 'cco_relatorios' },
       { to: '/cco/cadastros', icon: Settings, label: 'Gestão de Cadastros', key: 'cco_cadastros' },
+    ],
+  },
+  {
+    label: 'Gestão Equipamentos',
+    items: [
+      { to: '/equipamentos/cadastro', icon: Truck, label: 'Equipamentos', key: 'gestao_equipamentos' },
+      { to: '/equipamentos/status', icon: Activity, label: 'Status', key: 'gestao_equipamentos' },
+      { to: '/equipamentos/analise', icon: BarChart3, label: 'Análise Operacional', key: 'gestao_equipamentos' },
     ],
   },
   {

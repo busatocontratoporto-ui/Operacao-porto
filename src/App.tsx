@@ -24,7 +24,7 @@ import EvolucaoContrato from "./pages/EvolucaoContrato";
 import GestaoNotificacoes from "./pages/GestaoNotificacoes";
 import CCO from "./pages/CCO";
 import MedicaoPorto from "./pages/MedicaoPorto";
-import { InstallPWA } from "./components/InstallPWA";
+import GestaoEquipamentos from "./pages/GestaoEquipamentos";
 import { PWAUpdateHandler } from "./components/PWAUpdateHandler";
 import { PageGuard } from "./components/auth/PageGuard";
 import { usePermissions } from "./hooks/usePermissions";
@@ -129,6 +129,8 @@ function ProtectedRoutes() {
           <Route path="/organograma" element={<Navigate to="/colaboradores" replace />} />
 
           {/* Operações, Contratos & SSMA */}
+          <Route path="/equipamentos" element={<Navigate to="/equipamentos/cadastro" replace />} />
+          <Route path="/equipamentos/:tab" element={<PageGuard pageKey="gestao_equipamentos"><GestaoEquipamentos /></PageGuard>} />
           <Route path="/medicao-porto" element={<Navigate to="/medicao-porto/lancamentos" replace />} />
           <Route path="/medicao-porto/:tab" element={<PageGuard pageKey="medicao_porto"><MedicaoPorto /></PageGuard>} />
           <Route path="/cco" element={<PageGuard pageKey="cco"><CCO /></PageGuard>} />
@@ -162,7 +164,6 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <InstallPWA />
       <PWAUpdateHandler />
       <BrowserRouter>
         <AuthProvider>

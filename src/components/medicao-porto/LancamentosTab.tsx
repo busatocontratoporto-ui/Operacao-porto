@@ -51,6 +51,7 @@ interface LancamentosTabProps {
   lancamentos: BdLancamentoComputed[];
   colaboradores: ColaboradorOption[];
   registeredPlates: string[];
+  plateOperatorMap?: Record<string, string>;
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
@@ -93,6 +94,7 @@ export function LancamentosTab({
   lancamentos,
   colaboradores,
   registeredPlates,
+  plateOperatorMap = {},
   canCreate,
   canEdit,
   canDelete,
@@ -687,15 +689,31 @@ export function LancamentosTab({
                 <Input
                   list="medicao-plates-list"
                   value={form.placaTag}
-                  onChange={(e) => setForm({ ...form, placaTag: e.target.value.toUpperCase() })}
+                  onChange={(e) => {
+                    const plateVal = e.target.value.toUpperCase();
+                    const assignedOp = plateOperatorMap[plateVal.trim()];
+                    setForm((prev) => ({
+                      ...prev,
+                      placaTag: plateVal,
+                      operadorNome: assignedOp || prev.operadorNome,
+                      matricula: assignedOp && !prev.matricula ? assignedOp : prev.matricula,
+                    }));
+                  }}
                   placeholder="Ex: TOR 0C66 ou MC 751"
                   className="h-9 text-xs mt-1 font-mono"
                 />
                 <datalist id="medicao-plates-list">
                   {allPlates.map((p) => (
-                    <option key={p} value={p} />
+                    <option key={p} value={p}>
+                      {plateOperatorMap[p] ? `${p} • Op: ${plateOperatorMap[p]}` : p}
+                    </option>
                   ))}
                 </datalist>
+                {plateOperatorMap[form.placaTag.trim().toUpperCase()] && (
+                  <p className="text-[10px] text-blue-700 mt-0.5">
+                    Alocado no Status: <strong>{plateOperatorMap[form.placaTag.trim().toUpperCase()]}</strong>
+                  </p>
+                )}
               </div>
             </div>
 

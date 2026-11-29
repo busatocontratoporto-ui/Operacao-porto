@@ -91,11 +91,11 @@ const PONTO_STATUS_OPTIONS = [
   { value: 'extra', label: 'Hora Extra' },
   { value: 'banco_horas', label: 'Banco de Horas' },
   { value: 'abono', label: 'Abono' },
-  { value: 'presente', label: 'Presente' },
 ];
 
 const statusLabels: Record<string, string> = {
-  presente: 'Presente',
+  presente: 'Hora Extra',
+  presenca: 'Hora Extra',
   falta_injustificada: 'Falta Injustificada',
   falta: 'Falta Injustificada',
   falta_justificada: 'Falta Justificada',
@@ -112,6 +112,8 @@ function statusBadge(status: string) {
     case 'falta_justificada':
       return 'bg-amber-500/15 text-amber-700';
     case 'extra':
+    case 'presente':
+    case 'presenca':
       return 'bg-purple-500/15 text-purple-700';
     case 'banco_horas':
       return 'bg-blue-500/15 text-blue-700';
@@ -151,6 +153,10 @@ export default function Ponto() {
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState<Func | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('todos');
+  const [quadroFilter, setQuadroFilter] = useState<
+    'todos' | 'ocorrencias' | 'faltas' | 'extras' | 'limite_he' | 'advertencias'
+  >('todos');
+  const [quadroLetraFilter, setQuadroLetraFilter] = useState<string>('TODAS');
 
   const pontoFileRef = useRef<HTMLInputElement>(null);
   const extrasFileRef = useRef<HTMLInputElement>(null);
@@ -284,7 +290,12 @@ export default function Ponto() {
         .filter((a) => empIds.has(a.employee_id))
         .map((a) => ({
           ...a,
-          status: a.status === 'falta' ? 'falta_injustificada' : a.status,
+          status:
+            a.status === 'falta'
+              ? 'falta_injustificada'
+              : a.status === 'presente' || a.status === 'presenca'
+              ? 'extra'
+              : a.status,
           employee_name: nameMap[a.employee_id]?.nome || 'Desconhecido',
           turno: nameMap[a.employee_id]?.turno,
           letra: nameMap[a.employee_id]?.letra,
@@ -399,6 +410,106 @@ export default function Ponto() {
       fill: PIE_COLORS[idx % PIE_COLORS.length],
     }));
   }, [filteredAttendance]);
+
+  // Quadro otimizado de Frequência da Equipe (pré-indexado e ordenado por prioridade/ocorrências)
+  const quadroSummary = useMemo(() => {
+    const attByEmp = new Map<string, Attendance[]>();
+    for (const a of attendance) {
+      const arr = attByEmp.get(a.employee_id) || [];
+      arr.push(a);
+      attByEmp.set(a.employee_id, arr);
+    }
+    const warnByEmp = new Map<string, number>();
+    for (const w of warnings) {
+      warnByEmp.set(w.employee_id, (warnByEmp.get(w.employee_id) || 0) + 1);
+    }
+
+    const allRows = funcionarios.map((f) => {
+      const empAtt = attByEmp.get(f.id) || [];
+      const fInj = empAtt.filter((a) => a.status === 'falta_injustificada').length;
+      const fJust = empAtt.filter((a) => a.status === 'falta_justificada' || a.status === 'abono').length;
+      const ext = empAtt.filter((a) => a.status === 'extra').length;
+      const bh = empAtt.filter((a) => a.status === 'banco_horas').length;
+      const wCount = warnByEmp.get(f.id) || 0;
+      const totalOcorrencias = fInj + fJust + ext + bh + wCount;
+      const blocked = ext >= 3;
+
+      let situacao: 'LIMITE_HE' | 'ATENCAO' | 'COM_EXTRAS' | 'AJUSTE' | 'REGULAR' = 'REGULAR';
+      if (blocked) situacao = 'LIMITE_HE';
+      else if (fInj > 0 || wCount > 0) situacao = 'ATENCAO';
+      else if (ext > 0) situacao = 'COM_EXTRAS';
+      else if (fJust > 0 || bh > 0) situacao = 'AJUSTE';
+
+      const recentTags = empAtt.slice(0, 3).map((a) => ({
+        id: a.id,
+        shortDate: a.date ? a.date.slice(5).split('-').reverse().join('/') : '',
+        label:
+          a.status === 'falta_injustificada'
+            ? 'Falta Inj.'
+            : a.status === 'falta_justificada'
+            ? 'Falta Just.'
+            : a.status === 'extra'
+            ? 'Extra'
+            : a.status === 'banco_horas'
+            ? 'Banco H.'
+            : 'Abono',
+        status: a.status,
+      }));
+
+      return {
+        func: f,
+        fInj,
+        fJust,
+        ext,
+        bh,
+        wCount,
+        totalOcorrencias,
+        blocked,
+        situacao,
+        recentTags,
+      };
+    });
+
+    const letras = Array.from(
+      new Set(funcionarios.map((f) => (f.letra || '').trim().toUpperCase()).filter(Boolean))
+    ).sort();
+
+    const counts = {
+      todos: allRows.length,
+      ocorrencias: allRows.filter((r) => r.totalOcorrencias > 0).length,
+      faltas: allRows.filter((r) => r.fInj > 0).length,
+      extras: allRows.filter((r) => r.ext > 0).length,
+      limite_he: allRows.filter((r) => r.blocked).length,
+      advertencias: allRows.filter((r) => r.wCount > 0).length,
+    };
+
+    const q = employeeSearch.trim().toLowerCase();
+    const filtered = allRows
+      .filter((r) => {
+        if (quadroLetraFilter !== 'TODAS' && (r.func.letra || '').trim().toUpperCase() !== quadroLetraFilter) {
+          return false;
+        }
+        if (quadroFilter === 'ocorrencias' && r.totalOcorrencias === 0) return false;
+        if (quadroFilter === 'faltas' && r.fInj === 0) return false;
+        if (quadroFilter === 'extras' && r.ext === 0) return false;
+        if (quadroFilter === 'limite_he' && !r.blocked) return false;
+        if (quadroFilter === 'advertencias' && r.wCount === 0) return false;
+        if (q) {
+          const hay = `${r.func.nome} ${r.func.cargo || ''} ${r.func.letra || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        // Prioridade: quem tem ocorrências/alertas aparece sempre primeiro
+        if (a.blocked !== b.blocked) return a.blocked ? -1 : 1;
+        if (a.fInj !== b.fInj) return b.fInj - a.fInj;
+        if (a.totalOcorrencias !== b.totalOcorrencias) return b.totalOcorrencias - a.totalOcorrencias;
+        return a.func.nome.localeCompare(b.func.nome);
+      });
+
+    return { filtered, counts, letras };
+  }, [funcionarios, attendance, warnings, employeeSearch, quadroFilter, quadroLetraFilter]);
 
   async function handleCreateAttendance() {
     const validRows = batchRows.filter((r) => r.employee_id && r.date);
@@ -557,7 +668,11 @@ export default function Ponto() {
         if (!empId) continue;
         const dateStr = parseExcelDate(row['Data'] || row['data']);
         if (!dateStr) continue;
-        const status = String(row['Status'] || row['status'] || 'falta').toLowerCase().trim();
+        const rawStatus = String(row['Status'] || row['status'] || 'falta').toLowerCase().trim();
+        const status =
+          rawStatus === 'presente' || rawStatus === 'presenca' || rawStatus === 'presença'
+            ? 'extra'
+            : rawStatus;
         const obs = String(row['Observação'] || row['observacao'] || row['Obs'] || '');
         await supabase.from('daily_attendance').insert({
           employee_id: empId,
@@ -921,55 +1036,222 @@ export default function Ponto() {
             )}
           </div>
 
-          {/* Quadro Geral de Colaboradores */}
-          <div className="corporate-section p-5">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-4">
-              Quadro de Frequência da Equipe ({funcionarios.length} ativos)
-            </h3>
-            <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
+          {/* Quadro Geral de Colaboradores — Visualização Rápida & Simplificada */}
+          <div className="corporate-section p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                  <Users className="w-4 h-4 text-primary" />
+                  Quadro de Frequência da Equipe
+                  <Badge variant="secondary" className="font-mono text-[11px]">
+                    {quadroSummary.filtered.length} de {funcionarios.length}
+                  </Badge>
+                </h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Colaboradores com ocorrências ou alertas aparecem no topo automaticamente • Zeros ocultos para leitura rápida
+                </p>
+              </div>
+
+              {/* Filtro rápido por Letra */}
+              {quadroSummary.letras.length > 0 && (
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span className="text-[11px] text-muted-foreground font-medium mr-1">Letra:</span>
+                  {['TODAS', ...quadroSummary.letras].map((lt) => (
+                    <button
+                      key={lt}
+                      type="button"
+                      onClick={() => setQuadroLetraFilter(lt)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        quadroLetraFilter === lt
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                      }`}
+                    >
+                      {lt === 'TODAS' ? 'Todas' : lt}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Pílulas de filtro rápido */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: 'todos', label: 'Todos', count: quadroSummary.counts.todos, activeCls: 'bg-primary text-primary-foreground border-primary' },
+                { key: 'ocorrencias', label: 'Com Ocorrências', count: quadroSummary.counts.ocorrencias, activeCls: 'bg-blue-600 text-white border-blue-600' },
+                { key: 'faltas', label: 'Faltas Inj.', count: quadroSummary.counts.faltas, activeCls: 'bg-destructive text-white border-destructive' },
+                { key: 'extras', label: 'Com Extras', count: quadroSummary.counts.extras, activeCls: 'bg-purple-600 text-white border-purple-600' },
+                { key: 'limite_he', label: 'Limite HE (3/3)', count: quadroSummary.counts.limite_he, activeCls: 'bg-red-700 text-white border-red-700' },
+                { key: 'advertencias', label: 'Advertências', count: quadroSummary.counts.advertencias, activeCls: 'bg-amber-600 text-white border-amber-600' },
+              ].map((pill) => {
+                const isActive = quadroFilter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setQuadroFilter(pill.key as typeof quadroFilter)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-all ${
+                      isActive
+                        ? pill.activeCls
+                        : 'bg-card border-border text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    <span
+                      className={`font-mono text-[10px] px-1.5 py-0.2 rounded-full ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-muted text-foreground'
+                      }`}
+                    >
+                      {pill.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="overflow-x-auto max-h-[520px] overflow-y-auto rounded-lg border border-border/70">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-muted/95">
+                <thead className="sticky top-0 bg-muted/95 z-10">
                   <tr className="border-b border-border">
-                    <th className="text-left px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Colaborador</th>
-                    <th className="text-left px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Função / Turno</th>
-                    <th className="text-center px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Faltas Inj.</th>
-                    <th className="text-center px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Faltas Just./Abono</th>
-                    <th className="text-center px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Extras</th>
-                    <th className="text-center px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Banco Horas</th>
-                    <th className="text-center px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Advert.</th>
-                    <th className="text-right px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Perfil</th>
+                    <th className="text-left px-4 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Colaborador</th>
+                    <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Situação</th>
+                    <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Faltas Inj.</th>
+                    <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Just./Abono</th>
+                    <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Horas Extras</th>
+                    <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Banco H.</th>
+                    <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Advert.</th>
+                    <th className="text-right px-4 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Ações</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {funcionarios
-                    .filter((f) => !employeeSearch.trim() || f.nome.toLowerCase().includes(employeeSearch.toLowerCase()))
-                    .map((f) => {
-                      const empAtt = attendance.filter((a) => a.employee_id === f.id);
-                      const fInj = empAtt.filter((a) => a.status === 'falta_injustificada').length;
-                      const fJust = empAtt.filter((a) => a.status === 'falta_justificada' || a.status === 'abono').length;
-                      const ext = empAtt.filter((a) => a.status === 'extra').length;
-                      const bh = empAtt.filter((a) => a.status === 'banco_horas').length;
-                      const wCount = warnings.filter((w) => w.employee_id === f.id).length;
-                      const blocked = ext >= 3;
+                <tbody className="divide-y divide-border/50">
+                  {quadroSummary.filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-xs text-muted-foreground">
+                        Nenhum colaborador encontrado para este filtro no período selecionado.
+                      </td>
+                    </tr>
+                  ) : (
+                    quadroSummary.filtered.map(({ func: f, fInj, fJust, ext, bh, wCount, blocked, situacao, recentTags }) => {
+                      const sitBadge =
+                        situacao === 'LIMITE_HE'
+                          ? { label: 'Limite HE', cls: 'bg-destructive/15 text-destructive border-destructive/30' }
+                          : situacao === 'ATENCAO'
+                          ? { label: 'Atenção', cls: 'bg-red-500/15 text-red-700 border-red-500/30' }
+                          : situacao === 'COM_EXTRAS'
+                          ? { label: 'Com Extras', cls: 'bg-purple-500/15 text-purple-700 border-purple-500/30' }
+                          : situacao === 'AJUSTE'
+                          ? { label: 'Ajuste / BH', cls: 'bg-blue-500/15 text-blue-700 border-blue-500/30' }
+                          : { label: 'Regular', cls: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25' };
+
                       return (
-                        <tr key={f.id} className="border-b border-border/50 hover:bg-muted/20">
-                          <td className="px-4 py-2.5 font-medium text-xs">{f.nome}</td>
-                          <td className="px-4 py-2.5 text-xs text-muted-foreground">{f.cargo} {f.letra ? `• Letra ${f.letra}` : ''}</td>
-                          <td className="px-4 py-2.5 text-center text-xs font-bold text-destructive">{fInj}</td>
-                          <td className="px-4 py-2.5 text-center text-xs">{fJust}</td>
-                          <td className={`px-4 py-2.5 text-center text-xs font-bold ${blocked ? 'text-destructive' : ''}`}>
-                            {ext}/3 {blocked && '⛔'}
+                        <tr
+                          key={f.id}
+                          className={`hover:bg-muted/30 transition-colors ${
+                            blocked || fInj > 0 ? 'bg-destructive/[0.03]' : ''
+                          }`}
+                        >
+                          <td className="px-4 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedEmployee(f)}
+                              title="Clique para filtrar os lançamentos deste colaborador acima"
+                              className="font-semibold text-xs text-foreground hover:text-primary hover:underline text-left block"
+                            >
+                              {f.nome}
+                            </button>
+                            <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 flex-wrap mt-0.5">
+                              <span>
+                                {f.cargo}
+                                {f.letra ? ` • Letra ${f.letra}` : ''}
+                              </span>
+                              {recentTags.length > 0 && (
+                                <span className="inline-flex items-center gap-1 flex-wrap">
+                                  {recentTags.map((t) => (
+                                    <span
+                                      key={t.id}
+                                      className={`text-[9px] px-1.5 py-0 rounded font-semibold ${statusBadge(t.status)}`}
+                                    >
+                                      {t.shortDate} {t.label}
+                                    </span>
+                                  ))}
+                                </span>
+                              )}
+                            </div>
                           </td>
-                          <td className="px-4 py-2.5 text-center text-xs text-blue-600 font-semibold">{bh}</td>
-                          <td className="px-4 py-2.5 text-center text-xs font-bold text-destructive">{wCount}</td>
-                          <td className="px-4 py-2.5 text-right">
-                            <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => navigate(`/funcionario/${f.id}`)}>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold ${sitBadge.cls}`}
+                            >
+                              {sitBadge.label}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            {fInj > 0 ? (
+                              <span className="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full bg-destructive/15 text-destructive font-mono font-bold text-xs">
+                                {fInj}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/40 font-mono text-xs">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            {fJust > 0 ? (
+                              <span className="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 font-mono font-bold text-xs">
+                                {fJust}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/40 font-mono text-xs">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                            {ext > 0 ? (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono font-bold text-xs ${
+                                  blocked
+                                    ? 'bg-destructive/15 text-destructive border border-destructive/30'
+                                    : ext === 2
+                                    ? 'bg-amber-500/15 text-amber-800'
+                                    : 'bg-purple-500/15 text-purple-700'
+                                }`}
+                              >
+                                {ext}/3{blocked ? ' ⛔' : ''}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/40 font-mono text-xs">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            {bh > 0 ? (
+                              <span className="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-700 font-mono font-bold text-xs">
+                                {bh}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/40 font-mono text-xs">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            {wCount > 0 ? (
+                              <span className="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full bg-destructive/15 text-destructive font-mono font-bold text-xs">
+                                {wCount}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/40 font-mono text-xs">—</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs"
+                              onClick={() => navigate(`/funcionario/${f.id}`)}
+                            >
                               <Eye className="w-3.5 h-3.5 mr-1" /> Perfil
                             </Button>
                           </td>
                         </tr>
                       );
-                    })}
+                    })
+                  )}
                 </tbody>
               </table>
             </div>

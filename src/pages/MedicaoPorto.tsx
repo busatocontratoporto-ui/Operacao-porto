@@ -51,6 +51,7 @@ import { LancamentosTab } from '@/components/medicao-porto/LancamentosTab';
 import { DfTab } from '@/components/medicao-porto/DfTab';
 import { BdValeTab } from '@/components/medicao-porto/BdValeTab';
 import { MemoriaCalculoTab } from '@/components/medicao-porto/MemoriaCalculoTab';
+import { loadGestaoEquipamentos } from '@/lib/equipamentos-service';
 
 const SUB_TABS = [
   {
@@ -98,6 +99,7 @@ export default function MedicaoPorto() {
 
   const [colaboradores, setColaboradores] = useState<ColaboradorOption[]>([]);
   const [registeredPlates, setRegisteredPlates] = useState<string[]>([]);
+  const [plateOperatorMap, setPlateOperatorMap] = useState<Record<string, string>>({});
 
   const activeTab: SubTabId = useMemo(() => {
     const found = SUB_TABS.find((t) => t.id === tab);
@@ -109,7 +111,7 @@ export default function MedicaoPorto() {
     let mounted = true;
     async function loadSystemLookups() {
       try {
-        const [{ data: funcs }, { data: ccoCad }] = await Promise.all([
+        const [{ data: funcs }, { data: ccoCad }, frotaGestao] = await Promise.all([
           supabase
             .from('funcionarios')
             .select('id, nome, cargo, turno, letra, cpf, frente_atendimento')
@@ -131,19 +133,38 @@ export default function MedicaoPorto() {
             .select('payload')
             .eq('id', 'default')
             .maybeSingle(),
+          loadGestaoEquipamentos(),
         ]);
 
         if (!mounted) return;
         if (funcs) {
           setColaboradores(funcs as ColaboradorOption[]);
         }
+        const platesSet = new Set<string>();
         const eqs = ccoCad?.payload?.equipamentos;
         if (Array.isArray(eqs)) {
-          const plates = eqs
-            .map((e) => String(e.placa || '').trim().toUpperCase())
-            .filter((p) => p && p !== 'A DEFINIR');
-          setRegisteredPlates(Array.from(new Set(plates)));
+          eqs.forEach((e) => {
+            const p = String(e.placa || '').trim().toUpperCase();
+            if (p && p !== 'A DEFINIR') platesSet.add(p);
+          });
         }
+        const opMap: Record<string, string> = {};
+        if (frotaGestao?.equipamentos) {
+          frotaGestao.equipamentos.forEach((e) => {
+            if (e.placa) {
+              const p = e.placa.trim().toUpperCase();
+              platesSet.add(p);
+              if (e.operadorAtualNome) opMap[p] = e.operadorAtualNome;
+            }
+            if (e.teTag) {
+              const t = e.teTag.trim().toUpperCase();
+              platesSet.add(t);
+              if (e.operadorAtualNome) opMap[t] = e.operadorAtualNome;
+            }
+          });
+        }
+        setRegisteredPlates(Array.from(platesSet).sort());
+        setPlateOperatorMap(opMap);
       } catch {
         // silencioso se offline
       }
@@ -654,6 +675,7 @@ export default function MedicaoPorto() {
                   lancamentos={computedLancamentos}
                   colaboradores={colaboradores}
                   registeredPlates={registeredPlates}
+                  plateOperatorMap={plateOperatorMap}
                   canCreate={canWrite}
                   canEdit={canWrite}
                   canDelete={canDelete('medicao_porto') || canWrite}

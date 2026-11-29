@@ -3148,6 +3148,11 @@ export function CadastrosCCOView() {
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          {subTab === "equipamentos" && (
+            <a href="/equipamentos/cadastro" className="btn btn-outline" style={{ textDecoration: "none" }}>
+              🚜 Abrir Gestão Equipamentos (Frota Porto)
+            </a>
+          )}
           <button className="btn btn-emerald" onClick={() => openCadastroModal(subTab, null)}>
             + Novo Cadastro
           </button>
