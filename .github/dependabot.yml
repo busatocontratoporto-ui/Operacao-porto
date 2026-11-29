@@ -6,14 +6,17 @@ updates:
       interval: "weekly"
       day: "monday"
       time: "08:00"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 1
+    groups:
+      production-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     labels:
       - "security"
       - "dependencies"
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "monthly"
-    labels:
-      - "security"
-      - "ci"
