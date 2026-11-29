@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx-js-style';
+import { sanitizeSpreadsheetRows } from '@/lib/security';
 
 export interface ExcelRow {
   [key: string]: string | number | boolean | null;
@@ -144,14 +145,16 @@ export async function writeExcelFile(
 ): Promise<void> {
   if (!data.length) return;
 
-  const worksheet = XLSX.utils.json_to_sheet(data);
+  // Guardrail OWASP / CWE-1236: neutraliza Excel Formula Injection em todas as células textuais
+  const safeData = sanitizeSpreadsheetRows(data);
+  const worksheet = XLSX.utils.json_to_sheet(safeData);
   const workbook = XLSX.utils.book_new();
   
   // Calculate column widths and add autofilter
-  const colWidths = Object.keys(data[0]).map(key => ({ wch: Math.max(key.length, 12) }));
+  const colWidths = Object.keys(safeData[0]).map(key => ({ wch: Math.max(key.length, 12) }));
   
   // Expand column widths based on data (up to 80 chars)
-  data.forEach(row => {
+  safeData.forEach(row => {
     Object.keys(row).forEach((key, i) => {
       const val = String(row[key] || '');
       if (val.length > colWidths[i].wch) {

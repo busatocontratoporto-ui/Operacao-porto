@@ -1,0 +1,42 @@
+name: Security & Supply Chain CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Verificação semanal automática toda segunda-feira às 08:00 UTC
+    - cron: '0 8 * * 1'
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  secret-scan:
+    name: Detecção de Segredos (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-and-audit:
+    name: Integridade, Build & Auditoria de Dependências
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Instalar dependências (lockfile)
+        run: npm install --no-audit --no-fund
+      - name: Auditoria de vulnerabilidades (High/Critical)
+        run: npm audit --omit=dev --audit-level=high || echo "::warning::Revisar vulnerabilidades reportadas pelo npm audit"
+      - name: Verificar build de produção
+        run: npm run build

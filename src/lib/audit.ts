@@ -1,5 +1,5 @@
 /**
- * Utilitário de Audit Log — registra ações administrativas na tabela audit_log.
+ * Utilitário de Audit Log — registra ações administrativas, operacionais críticas e eventos LGPD na tabela audit_log.
  *
  * Estrutura da tabela:
  *   id, action, table_name, record_id, user_id, old_data, new_data, created_at
@@ -14,7 +14,15 @@ export type AuditAction =
   | 'user_unbanned'
   | 'password_changed'
   | 'permissions_updated'
-  | 'profile_assigned';
+  | 'profile_assigned'
+  | 'external_link_created'
+  | 'external_link_toggled'
+  | 'external_link_deleted'
+  | 'ponto_deleted'
+  | 'atestado_created'
+  | 'atestado_deleted'
+  | 'data_exported'
+  | 'session_idle_timeout';
 
 interface AuditEntry {
   action: AuditAction;
@@ -25,12 +33,14 @@ interface AuditEntry {
 }
 
 /**
- * Registra uma entrada no audit_log.
+ * Registra uma entrada imutável no audit_log.
  * Falhas são silenciosas — nunca bloqueiam a ação principal.
  */
 export async function logAudit(entry: AuditEntry): Promise<void> {
   try {
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
     if (!user) return;
 
     await supabase.from('audit_log').insert({

@@ -8,10 +8,11 @@ import { Button } from '@/components/ui/button';
 const PAGE_ROUTE_MAP: { key: string; path: string }[] = [
   { key: 'dashboard', path: '/' },
   { key: 'colaboradores', path: '/colaboradores' },
-  { key: 'organograma', path: '/organograma' },
-  { key: 'ausencias', path: '/ausencias' },
-  { key: 'desempenho', path: '/desempenho' },
-  { key: 'treinamentos', path: '/treinamentos' },
+  { key: 'ponto', path: '/ponto' },
+  { key: 'ferias', path: '/ferias' },
+  { key: 'atestados', path: '/atestados' },
+  { key: 'gestao_equipamentos', path: '/equipamentos/cadastro' },
+  { key: 'medicao_porto', path: '/medicao-porto/lancamentos' },
   { key: 'cco_painel', path: '/cco' },
   { key: 'cco_programacao', path: '/cco/programacao' },
   { key: 'cco_operacao', path: '/cco/operacao' },
@@ -24,7 +25,6 @@ const PAGE_ROUTE_MAP: { key: string; path: string }[] = [
   { key: 'notificacoes', path: '/notificacoes' },
   { key: 'configuracoes', path: '/configuracoes' },
   { key: 'admin', path: '/admin' },
-  { key: 'disc', path: '/disc' },
 ];
 
 export function AccessDenied() {
@@ -57,10 +57,10 @@ export function PageGuard({ pageKey, children }: { pageKey: string; children: Re
     return <>{children}</>;
   }
 
-  // Se a rota for o Dashboard ('/') e o usuario nao tiver permissao de ver o dashboard,
-  // redireciona automaticamente para o primeiro modulo permitido
+  // Se a rota for o Dashboard ('/') e o usuário não tiver permissão de ver o dashboard,
+  // redireciona automaticamente para o primeiro módulo permitido.
   if (pageKey === 'dashboard') {
-    const firstAllowed = PAGE_ROUTE_MAP.find(item => item.key !== 'dashboard' && canView(item.key));
+    const firstAllowed = PAGE_ROUTE_MAP.find((item) => item.key !== 'dashboard' && canView(item.key));
     if (firstAllowed) {
       return <Navigate to={firstAllowed.path} replace />;
     }

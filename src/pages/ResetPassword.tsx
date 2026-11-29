@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { motion } from 'framer-motion';
 import { KeyRound, Eye, EyeOff } from 'lucide-react';
@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
+import { validatePasswordStrength } from '@/lib/security';
 
 export default function ResetPassword() {
   const [password, setPassword] = useState('');
@@ -60,8 +61,9 @@ export default function ResetPassword() {
       toast.error('Preencha todos os campos');
       return;
     }
-    if (password.length < 6) {
-      toast.error('Senha deve ter no mínimo 6 caracteres');
+    const pwdCheck = validatePasswordStrength(password);
+    if (!pwdCheck.valid) {
+      toast.error(pwdCheck.reason || 'Senha não atende à política de segurança.');
       return;
     }
     if (password !== confirmPassword) {

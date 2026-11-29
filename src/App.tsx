@@ -1,11 +1,14 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { toast } from "sonner";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { useOfflineSync } from "./hooks/useOfflineSync";
+import { SESSION_IDLE_TIMEOUT_MS, SESSION_IDLE_WARNING_MS } from "@/lib/security";
+import { logAudit } from "@/lib/audit";
 import AppLayout from "./components/layout/AppLayout";
 import Index from "./pages/Index";
 import Configuracoes from "./pages/Configuracoes";
@@ -57,13 +60,15 @@ class ErrorBoundary extends React.Component<
             <div className="text-6xl">⚠️</div>
             <h1 className="text-2xl font-bold text-foreground">Algo deu errado</h1>
             <p className="text-muted-foreground text-sm">
-              Ocorreu um erro inesperado. Por favor, tire um print dessa tela e envie para o suporte.
+              Ocorreu um erro inesperado. Informe o código abaixo ao suporte técnico caso o problema persista.
             </p>
-            <div className="bg-destructive/10 text-destructive text-left p-4 rounded-md overflow-auto max-h-48 text-xs font-mono">
-              <p className="font-bold mb-1">Error: {this.state.errorMessage}</p>
-              <pre className="whitespace-pre-wrap">{this.state.errorStack}</pre>
-            </div>
-            <p className="text-xs text-muted-foreground font-mono">Código: {this.state.errorId}</p>
+            {import.meta.env.DEV && (
+              <div className="bg-destructive/10 text-destructive text-left p-4 rounded-md overflow-auto max-h-48 text-xs font-mono">
+                <p className="font-bold mb-1">Error: {this.state.errorMessage}</p>
+                <pre className="whitespace-pre-wrap">{this.state.errorStack}</pre>
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground font-mono">Código do incidente: {this.state.errorId}</p>
             <button
               onClick={() => window.location.reload()}
               className="px-6 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
@@ -98,9 +103,46 @@ function AdminGuard({ children }: { children: React.ReactNode }) {
 }
 
 function ProtectedRoutes() {
-  const { user, loading } = useAuth();
+  const { user, loading, signOut } = useAuth();
 
   useOfflineSync();
+
+  // Guardrail ISO 27001 / LGPD: encerramento automático de sessão após 45 min sem atividade
+  useEffect(() => {
+    if (!user) return;
+    let warnTimer: ReturnType<typeof setTimeout>;
+    let logoutTimer: ReturnType<typeof setTimeout>;
+
+    const resetTimers = () => {
+      clearTimeout(warnTimer);
+      clearTimeout(logoutTimer);
+      warnTimer = setTimeout(() => {
+        toast.warning(
+          'Sua sessão será encerrada em 2 minutos por inatividade (política de segurança). Interaja com a tela para continuar.',
+          { duration: 15000 }
+        );
+      }, SESSION_IDLE_WARNING_MS);
+      logoutTimer = setTimeout(async () => {
+        await logAudit({
+          action: 'session_idle_timeout',
+          table_name: 'auth.sessions',
+          new_data: { reason: '45min_inactivity' },
+        });
+        toast.info('Sessão encerrada automaticamente por inatividade.');
+        await signOut();
+      }, SESSION_IDLE_TIMEOUT_MS);
+    };
+
+    const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimers, { passive: true }));
+    resetTimers();
+
+    return () => {
+      clearTimeout(warnTimer);
+      clearTimeout(logoutTimer);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimers));
+    };
+  }, [user, signOut]);
 
   if (loading) {
     return (

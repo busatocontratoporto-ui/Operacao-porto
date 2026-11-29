@@ -25,6 +25,7 @@ import { PerfisDeAcesso } from '@/components/admin/PerfisDeAcesso';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { validatePasswordStrength } from '@/lib/security';
 import { Button } from '@/components/ui/button';
 import { FastInput } from '@/components/ui/fast-input';
 import { Input } from '@/components/ui/input';
@@ -328,8 +329,9 @@ export default function Admin() {
       toast.error('Preencha todos os campos');
       return;
     }
-    if (newUser.password.length < 6) {
-      toast.error('Senha deve ter no mínimo 6 caracteres');
+    const pwdCheck = validatePasswordStrength(newUser.password);
+    if (!pwdCheck.valid) {
+      toast.error(pwdCheck.reason || 'Senha não atende à política de segurança.');
       return;
     }
     setCreating(true);
@@ -715,8 +717,9 @@ export default function Admin() {
 
   async function savePassword() {
     if (!passwordUser) return;
-    if (!newPassword || newPassword.length < 6) {
-      toast.error('Senha deve ter no mínimo 6 caracteres');
+    const pwdCheck = validatePasswordStrength(newPassword);
+    if (!pwdCheck.valid) {
+      toast.error(pwdCheck.reason || 'Senha não atende à política de segurança.');
       return;
     }
     setSavingPassword(true);
@@ -876,7 +879,7 @@ export default function Admin() {
                       type={showPassword ? 'text' : 'password'}
                       value={newUser.password}
                       onValueChange={(v) => setNewUser({ ...newUser, password: v })}
-                      placeholder="Mínimo 6 caracteres"
+                      placeholder="Mín. 10 chars (A-z, 0-9, símbolo)"
                     />
                     <button
                       type="button"
@@ -1499,7 +1502,7 @@ export default function Admin() {
                   type={showNewPassword ? 'text' : 'password'}
                   value={newPassword}
                   onValueChange={setNewPassword}
-                  placeholder="Mínimo 6 caracteres"
+                  placeholder="Mín. 10 chars (A-z, 0-9, símbolo)"
                 />
                 <button
                   type="button"

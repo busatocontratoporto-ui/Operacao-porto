@@ -28,6 +28,8 @@ import { readExcelRows, parseExcelDate, writeExcelFile } from '@/lib/excel';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useAuth } from '@/contexts/AuthContext';
 import { ColaboradorSearchSelect, ColaboradorNameSelect } from '@/components/colaboradores/ColaboradorSearchSelect';
+import { generateSecureToken } from '@/lib/security';
+import { logAudit } from '@/lib/audit';
 
 interface Attendance {
   id: string;
@@ -196,7 +198,8 @@ export default function Ponto() {
   async function handleCreateExternalLink() {
     const titulo = newLinkForm.titulo.trim() || (newLinkForm.responsavel_nome.trim() ? `Link - ${newLinkForm.responsavel_nome.trim()}` : 'Lançamento Externo de Ponto');
     setCreatingLink(true);
-    const token = `porto-${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-4)}`;
+    // Token criptográfico 256-bit (CSPRNG) — impossível de adivinhar/enumerar
+    const token = generateSecureToken('porto', 32);
     const { data, error } = await supabase
       .from('ponto_external_links' as never)
       .insert({
@@ -214,12 +217,18 @@ export default function Ponto() {
       return;
     }
     const created = data as unknown as ExternalPontoLink;
+    await logAudit({
+      action: 'external_link_created',
+      table_name: 'ponto_external_links',
+      record_id: created.id,
+      new_data: { titulo: created.titulo, responsavel_nome: created.responsavel_nome },
+    });
     const url = `${window.location.origin}/lancamento-ponto/${created.token}`;
     try {
       await navigator.clipboard.writeText(url);
-      toast.success('Link criado e copiado para a área de transferência!');
+      toast.success('Link seguro (256-bit) criado e copiado para a área de transferência!');
     } catch {
-      toast.success('Link externo criado com sucesso!');
+      toast.success('Link externo seguro criado com sucesso!');
     }
     setNewLinkForm({ titulo: '', responsavel_nome: '' });
     fetchExternalLinks();
@@ -234,6 +243,13 @@ export default function Ponto() {
       toast.error('Erro ao alterar status do link.');
       return;
     }
+    await logAudit({
+      action: 'external_link_toggled',
+      table_name: 'ponto_external_links',
+      record_id: link.id,
+      old_data: { ativo: link.ativo },
+      new_data: { ativo: !link.ativo, titulo: link.titulo },
+    });
     toast.success(link.ativo ? 'Link desativado.' : 'Link reativado!');
     fetchExternalLinks();
   }
@@ -247,6 +263,11 @@ export default function Ponto() {
       toast.error('Erro ao remover link.');
       return;
     }
+    await logAudit({
+      action: 'external_link_deleted',
+      table_name: 'ponto_external_links',
+      record_id: id,
+    });
     toast.success('Link externo removido.');
     fetchExternalLinks();
   }
@@ -636,6 +657,11 @@ export default function Ponto() {
     const { error } = await supabase.from('daily_attendance').delete().eq('id', id);
     if (error) toast.error('Erro ao remover: ' + error.message);
     else {
+      await logAudit({
+        action: 'ponto_deleted',
+        table_name: 'daily_attendance',
+        record_id: id,
+      });
       toast.success('Apontamento removido.');
       fetchAll();
     }
@@ -732,6 +758,11 @@ export default function Ponto() {
       Observacao: a.observation || '',
     }));
     await writeExcelFile(rows, 'Ponto', `Relatorio_Ponto_${period.start}_a_${period.end}.xlsx`);
+    await logAudit({
+      action: 'data_exported',
+      table_name: 'daily_attendance',
+      new_data: { tipo: 'ponto_excel', linhas: rows.length, periodo: `${period.start}_a_${period.end}` },
+    });
   }
 
   return (

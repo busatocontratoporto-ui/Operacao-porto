@@ -935,6 +935,17 @@ export default function LancamentoPontoExterno() {
             </div>
           )}
         </section>
+
+        {/* Aviso LGPD e Uso Autorizado */}
+        <footer className="text-center pt-2 pb-4 px-2 space-y-1">
+          <p className="text-[11px] font-semibold text-muted-foreground flex items-center justify-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            Link Corporativo Monitorado • Conformidade LGPD (Lei 13.709/2018) &amp; ISO 27001
+          </p>
+          <p className="text-[10px] text-muted-foreground/80">
+            Uso exclusivo para registro operacional de frequência. Não compartilhe este link com terceiros não autorizados.
+          </p>
+        </footer>
       </main>
 
       {/* Dialog: Selecionar Vários Colaboradores de Uma Vez */}
