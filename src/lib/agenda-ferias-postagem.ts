@@ -100,9 +100,9 @@ export async function renderAgendaFeriasPageCanvas(
   const maxTableH = boasFeriasZoneTop - tableStartY - 24;
 
   const count = rows.length;
-  const idealRowH = count <= 7 ? 96 : count <= 10 ? 78 : Math.max(52, Math.floor(maxTableH / count));
+  const idealRowH = count <= 7 ? 104 : count <= 10 ? 84 : Math.max(54, Math.floor(maxTableH / count));
   const rowH = Math.min(idealRowH, Math.floor(maxTableH / Math.max(1, count)));
-  const fontSize = rowH >= 88 ? 25 : rowH >= 70 ? 22 : 18;
+  const fontSize = rowH >= 94 ? 33 : rowH >= 78 ? 27 : 21;
 
   ctx.strokeStyle = '#4472C4';
   ctx.lineWidth = 2;

@@ -535,7 +535,10 @@ export default function Ferias() {
   }
 
   const bulletinRows = useMemo(() => {
-    const mIndex = MESES.findIndex((m) => m.toLowerCase() === bulletinMonth.toLowerCase());
+    const normStr = (s: string) =>
+      s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const targetMonthNorm = normStr(bulletinMonth);
+    const mIndex = MESES.findIndex((m) => normStr(m) === targetMonthNorm);
     const yr = parseInt(bulletinYear, 10) || new Date().getFullYear();
     const monthStart = mIndex >= 0 ? `${yr}-${String(mIndex + 1).padStart(2, '0')}-01` : '';
     const lastDay = mIndex >= 0 ? new Date(yr, mIndex + 1, 0).getDate() : 31;
@@ -545,10 +548,14 @@ export default function Ferias() {
       .filter((v) => {
         if (v.start_date && monthStart && monthEnd) {
           const end = v.end_date || v.start_date;
-          // Inclui quem inicia no mês ou está em gozo durante o mês
-          return v.start_date <= monthEnd && end >= monthStart;
+          // Inclui quem inicia no mês ou está em gozo durante o mês selecionado
+          if (v.start_date <= monthEnd && end >= monthStart) return true;
         }
-        return (v.scheduled_month || '').toLowerCase() === bulletinMonth.toLowerCase();
+        const schedNorm = normStr(v.scheduled_month || '');
+        if (schedNorm && targetMonthNorm) {
+          return schedNorm === targetMonthNorm || schedNorm.includes(targetMonthNorm);
+        }
+        return false;
       })
       .sort((a, b) => (a.start_date || '9999').localeCompare(b.start_date || '9999'))
       .map((v) => {
@@ -1312,28 +1319,43 @@ export default function Ferias() {
               </div>
 
               <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Funcionários no Informativo ({customPostItems.length})
-                  </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    onClick={() =>
-                      setCustomPostItems((prev) => [
-                        ...prev,
-                        {
-                          id: `manual-${Date.now()}`,
-                          nome: 'NOME DO FUNCIONÁRIO',
-                          periodo: `01/${String(MESES.indexOf(bulletinMonth) + 1).padStart(2, '0')}/${bulletinYear} a 30/${String(MESES.indexOf(bulletinMonth) + 1).padStart(2, '0')}/${bulletinYear}`,
-                        },
-                      ])
-                    }
-                  >
-                    <Plus className="w-3 h-3 mr-1" /> Adicionar Linha
-                  </Button>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Funcionários no Informativo ({customPostItems.length})
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Carrega automaticamente todos que possuem férias programadas em {bulletinMonth}/{bulletinYear}.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex gap-2 items-center">
+                  <div className="flex-1">
+                    <ColaboradorSearchSelect
+                      colaboradores={funcionarios}
+                      value=""
+                      onValueChange={(empId) => {
+                        const emp = funcionarios.find((f) => f.id === empId);
+                        if (!emp) return;
+                        const vac = vacations.find((v) => v.employee_id === empId);
+                        const mNum = String(MESES.indexOf(bulletinMonth) + 1).padStart(2, '0');
+                        const periodo =
+                          vac?.start_date && vac?.end_date
+                            ? `${formatDate(vac.start_date)} a ${formatDate(vac.end_date)}`
+                            : `01/${mNum}/${bulletinYear} a 30/${mNum}/${bulletinYear}`;
+                        setCustomPostItems((prev) => [
+                          ...prev,
+                          {
+                            id: `${emp.id}-${Date.now()}`,
+                            nome: emp.nome.toUpperCase(),
+                            periodo,
+                          },
+                        ]);
+                      }}
+                      placeholder="+ Incluir outro colaborador da lista no cartaz..."
+                    />
+                  </div>
                 </div>
 
                 {customPostItems.length === 0 ? (
@@ -1390,14 +1412,14 @@ export default function Ferias() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                <Button onClick={handleGenerateBulletinPng} className="w-full">
-                  <ImageIcon className="w-4 h-4 mr-1.5" /> Baixar Imagem (PNG)
+                <Button size="sm" onClick={handleGenerateBulletinPng} className="w-full text-xs">
+                  <ImageIcon className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Baixar PNG
                 </Button>
-                <Button variant="secondary" onClick={handleGenerateBulletinPdf} className="w-full font-semibold">
-                  <Download className="w-4 h-4 mr-1.5" /> Baixar PDF (Mural A4)
+                <Button size="sm" variant="secondary" onClick={handleGenerateBulletinPdf} className="w-full text-xs font-semibold">
+                  <Download className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Baixar PDF (A4)
                 </Button>
-                <Button variant="outline" onClick={handleCopyBulletinWhatsApp} className="w-full">
-                  <Copy className="w-4 h-4 mr-1.5" /> Copiar Texto
+                <Button size="sm" variant="outline" onClick={handleCopyBulletinWhatsApp} className="w-full text-xs">
+                  <Copy className="w-3.5 h-3.5 mr-1.5 shrink-0" /> Copiar Texto
                 </Button>
               </div>
             </div>
