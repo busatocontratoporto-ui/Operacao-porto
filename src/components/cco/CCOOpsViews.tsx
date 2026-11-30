@@ -996,8 +996,6 @@ export function CorretivasDiaView() {
 
   return (
     <div>
-      <CCOOperationalHeader />
-
       <div className="panel-card" style={{ marginBottom: 18 }}>
         <div className="panel-header">
           <div>
@@ -1781,8 +1779,6 @@ export function OperacaoDiariaView() {
 
   return (
     <div>
-      <CCOOperationalHeader />
-
       <div className="panel-card" style={{ marginBottom: 18 }}>
         <div className="panel-header">
           <div>
@@ -2301,6 +2297,8 @@ export function OperacaoDiariaView() {
 export function MedicaoPorPlacaView() {
   const {
     analytics,
+    filters,
+    setFilters,
     exportCsv,
     openCloseStopModal,
     openStartStopModal,
@@ -2311,8 +2309,6 @@ export function MedicaoPorPlacaView() {
 
   return (
     <div>
-      <CCOOperationalHeader />
-
       <div className="panel-card">
         <div className="panel-header">
           <div>
@@ -2322,7 +2318,24 @@ export function MedicaoPorPlacaView() {
               Efetivas, DF%, MTTR e MTBF por ativo
             </div>
           </div>
-          <div style={{ display: "flex", gap: 10 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              type="date"
+              className="form-control"
+              style={{ width: 140 }}
+              value={filters.dataInicio}
+              onChange={(e) => setFilters((prev) => ({ ...prev, dataInicio: e.target.value }))}
+              title="Data início do boletim"
+            />
+            <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>a</span>
+            <input
+              type="date"
+              className="form-control"
+              style={{ width: 140 }}
+              value={filters.dataFim}
+              onChange={(e) => setFilters((prev) => ({ ...prev, dataFim: e.target.value }))}
+              title="Data fim do boletim"
+            />
             <button className="btn btn-emerald" onClick={() => exportCsv("medicao_frota")}>
               📥 Baixar Boletim de Medição (Excel/CSV)
             </button>
@@ -2441,6 +2454,7 @@ export function AuditoriaExportacaoView() {
   const {
     analytics,
     filters,
+    setFilters,
     exportCsv,
     exportExcelExecutivo,
     exportBoletimAderenciaXlsx,
@@ -2520,8 +2534,6 @@ export function AuditoriaExportacaoView() {
 
   return (
     <div>
-      <CCOOperationalHeader />
-
       {/* Placar Gerencial do Período para Relatório */}
       <div className="kpi-grid" style={{ marginBottom: 16 }}>
         <div
@@ -2584,6 +2596,25 @@ export function AuditoriaExportacaoView() {
               <strong>{formatBrDate(filters.dataInicio)}</strong> a{" "}
               <strong>{formatBrDate(filters.dataFim)}</strong>.
             </div>
+          </div>
+          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              type="date"
+              className="form-control"
+              style={{ width: 140 }}
+              value={filters.dataInicio}
+              onChange={(e) => setFilters((prev) => ({ ...prev, dataInicio: e.target.value }))}
+              title="Data início da exportação"
+            />
+            <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>a</span>
+            <input
+              type="date"
+              className="form-control"
+              style={{ width: 140 }}
+              value={filters.dataFim}
+              onChange={(e) => setFilters((prev) => ({ ...prev, dataFim: e.target.value }))}
+              title="Data fim da exportação"
+            />
           </div>
         </div>
 
