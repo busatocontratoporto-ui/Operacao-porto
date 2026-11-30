@@ -108,12 +108,31 @@ function ProtectedRoutes() {
   useOfflineSync();
 
   // Guardrail ISO 27001 / LGPD: encerramento automático de sessão após 45 min sem atividade
+  // (também valida timestamp ao acordar computador/trocar aba via visibilitychange/focus)
   useEffect(() => {
     if (!user) return;
+    const ACTIVITY_KEY = "busato_last_activity_at";
     let warnTimer: ReturnType<typeof setTimeout>;
     let logoutTimer: ReturnType<typeof setTimeout>;
 
+    const expireSession = async () => {
+      clearTimeout(warnTimer);
+      clearTimeout(logoutTimer);
+      await logAudit({
+        action: 'session_idle_timeout',
+        table_name: 'auth.sessions',
+        new_data: { reason: '45min_inactivity' },
+      });
+      toast.info('Sessão encerrada automaticamente por inatividade.');
+      await signOut();
+    };
+
     const resetTimers = () => {
+      try {
+        sessionStorage.setItem(ACTIVITY_KEY, String(Date.now()));
+      } catch {
+        // ignore
+      }
       clearTimeout(warnTimer);
       clearTimeout(logoutTimer);
       warnTimer = setTimeout(() => {
@@ -122,25 +141,37 @@ function ProtectedRoutes() {
           { duration: 15000 }
         );
       }, SESSION_IDLE_WARNING_MS);
-      logoutTimer = setTimeout(async () => {
-        await logAudit({
-          action: 'session_idle_timeout',
-          table_name: 'auth.sessions',
-          new_data: { reason: '45min_inactivity' },
-        });
-        toast.info('Sessão encerrada automaticamente por inatividade.');
-        await signOut();
-      }, SESSION_IDLE_TIMEOUT_MS);
+      logoutTimer = setTimeout(expireSession, SESSION_IDLE_TIMEOUT_MS);
     };
+
+    const checkElapsedOnWake = () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const last = Number(sessionStorage.getItem(ACTIVITY_KEY) || "0");
+        if (last > 0 && Date.now() - last >= SESSION_IDLE_TIMEOUT_MS) {
+          expireSession();
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    // Se já veio de uma aba hibernada há mais de 45min, encerra de imediato
+    checkElapsedOnWake();
 
     const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
     events.forEach((ev) => window.addEventListener(ev, resetTimers, { passive: true }));
+    window.addEventListener('focus', checkElapsedOnWake);
+    document.addEventListener('visibilitychange', checkElapsedOnWake);
     resetTimers();
 
     return () => {
       clearTimeout(warnTimer);
       clearTimeout(logoutTimer);
       events.forEach((ev) => window.removeEventListener(ev, resetTimers));
+      window.removeEventListener('focus', checkElapsedOnWake);
+      document.removeEventListener('visibilitychange', checkElapsedOnWake);
     };
   }, [user, signOut]);
 

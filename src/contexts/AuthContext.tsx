@@ -61,9 +61,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   >({});
 
   useEffect(() => {
-    // Limpa qualquer vestígio legado de backdoor local
+    // Limpa qualquer vestígio legado de backdoor local ou tokens antigos em localStorage
     try {
       localStorage.removeItem('dev_master_auth');
+      Object.keys(localStorage).forEach((k) => {
+        if (k.startsWith('sb-') && k.endsWith('-auth-token')) {
+          localStorage.removeItem(k);
+        }
+      });
     } catch {
       // ignore
     }
@@ -220,6 +225,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function signOut() {
     clearSensitiveLocalStorage();
+    try {
+      sessionStorage.removeItem('busato_last_activity_at');
+      Object.keys(sessionStorage).forEach((k) => {
+        if (k.startsWith('sb-') && k.endsWith('-auth-token')) {
+          sessionStorage.removeItem(k);
+        }
+      });
+    } catch {
+      // ignore
+    }
     setUser(null);
     setSession(null);
     setIsAdmin(false);
