@@ -1,12 +1,18 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Search, Users, Eye, Plus, Edit, Trash2, Loader2, Camera, X, FileUp, FileText, Download, Upload, CheckSquare, Phone, Calendar } from 'lucide-react';
+import { Search, Users, Eye, Plus, Edit, Trash2, Loader2, Camera, X, FileUp, FileText, Upload, Phone, Calendar } from 'lucide-react';
 import {
   parseColaboradoresWorkbook,
   normalizeCpf,
   formatCpf,
 } from '@/lib/colaboradores-import';
+import {
+  findSeedForEmployeeName,
+  parseDominioFeriasPdf,
+  syncDominioFeriasToSupabase,
+} from '@/lib/ferias-dominio-service';
+import { FERIAS_PORTO_SEED } from '@/lib/ferias-porto-seed';
 import { Input } from '@/components/ui/input';
 import { FastInput } from '@/components/ui/fast-input';
 import { Button } from '@/components/ui/button';
@@ -106,7 +112,26 @@ export default function Colaboradores() {
   async function fetchFuncionarios(silent = false) {
     if (!silent) setLoading(true);
     const { data, error } = await supabase.from('funcionarios').select('*').order('nome');
-    if (!error && data) setFuncionarios(data as Funcionario[]);
+    if (!error && data) {
+      const list = data as Funcionario[];
+      setFuncionarios(list);
+
+      // Auto-sincroniza admissões e férias DP na primeira carga caso faltem datas de admissão no banco
+      const withAdm = list.filter((f) => Boolean(f.data_admissao)).length;
+      const alreadySynced = localStorage.getItem('busato_ferias_dp_synced_20261109_v1') === '1';
+      if (withAdm < 90 && !alreadySynced && (canCreate('colaboradores') || canEdit('colaboradores'))) {
+        syncDominioFeriasToSupabase(FERIAS_PORTO_SEED, { createMissing: true })
+          .then(async (res) => {
+            localStorage.setItem('busato_ferias_dp_synced_20261109_v1', '1');
+            toast.success(
+              `Admissão e Férias DP sincronizadas (${res.syncedVacations} colaboradores)!`
+            );
+            const refreshed = await supabase.from('funcionarios').select('*').order('nome');
+            if (!refreshed.error && refreshed.data) setFuncionarios(refreshed.data as Funcionario[]);
+          })
+          .catch(() => {});
+      }
+    }
     if (!silent) setLoading(false);
   }
 
@@ -207,6 +232,27 @@ export default function Colaboradores() {
     setImporting(true);
     try {
       const data = await file.arrayBuffer();
+
+      // Suporte direto ao PDF "Programação de Férias" (Domínio Sistemas) também na tela de Colaboradores
+      if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
+        const pdfRecords = await parseDominioFeriasPdf(data);
+        if (pdfRecords.length === 0) {
+          toast.error('Nenhum colaborador reconhecido neste PDF.');
+          setImporting(false);
+          if (importFileRef.current) importFileRef.current.value = '';
+          return;
+        }
+        const res = await syncDominioFeriasToSupabase(pdfRecords, { createMissing: true });
+        localStorage.setItem('busato_ferias_dp_synced_20261109_v1', '1');
+        toast.success(
+          `PDF de Férias/Admissão sincronizado: ${res.updatedEmployees} admissões atualizadas, ${res.createdEmployees} novo(s) e ${res.syncedVacations} controles de férias!`
+        );
+        fetchFuncionarios(true);
+        setImporting(false);
+        if (importFileRef.current) importFileRef.current.value = '';
+        return;
+      }
+
       const records = await parseColaboradoresWorkbook(data);
       if (records.length === 0) {
         toast.error('Nenhum colaborador válido encontrado na planilha.');
@@ -559,8 +605,8 @@ export default function Colaboradores() {
         </Select>
         {canCreate('colaboradores') && (
           <div className="flex gap-2">
-            <input ref={importFileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleImport} />
-            <Button variant="outline" onClick={() => importFileRef.current?.click()} disabled={importing}>{importing ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Upload className="w-4 h-4 mr-2" />}Importar</Button>
+            <input ref={importFileRef} type="file" accept=".pdf,.xlsx,.xls,.csv" className="hidden" onChange={handleImport} />
+            <Button variant="outline" onClick={() => importFileRef.current?.click()} disabled={importing}>{importing ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Upload className="w-4 h-4 mr-2" />}Importar PDF / Excel</Button>
           </div>
         )}
         {canCreate('colaboradores') && (
@@ -636,6 +682,8 @@ export default function Colaboradores() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
           {paginated.map((f, i) => {
             const turnoLabel = TURNOS.find(t => t.value === f.turno)?.label;
+            const seedAdm = !f.data_admissao ? findSeedForEmployeeName(f.nome)?.dataAdmissao : null;
+            const effectiveAdm = f.data_admissao || seedAdm || null;
             return (
               <motion.div key={f.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.03 }}
                 className={`glass-card rounded-2xl p-5 flex flex-col items-center text-center gap-4 hover:ring-1 hover:ring-primary/30 transition-all relative overflow-hidden group ${selectedIds.has(f.id) ? 'ring-2 ring-primary/50 bg-primary/5' : ''}`}
@@ -691,10 +739,10 @@ export default function Colaboradores() {
                     {f.frente_atendimento && <span className="inline-flex items-center text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600">{f.frente_atendimento}</span>}
                     {f.polivalencia && <span className="inline-flex items-center text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700" title="Polivalência / Observação">{f.polivalencia}</span>}
                   </div>
-                  {(f.telefone || f.data_admissao || f.ultima_ferias) && (
+                  {(f.telefone || effectiveAdm || f.ultima_ferias) && (
                     <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground pt-1">
                       {f.telefone && <span className="inline-flex items-center gap-1"><Phone className="w-3 h-3" />{f.telefone}</span>}
-                      {f.data_admissao && <span className="inline-flex items-center gap-1"><Calendar className="w-3 h-3" />Adm: {new Date(f.data_admissao + 'T00:00:00').toLocaleDateString('pt-BR')}</span>}
+                      {effectiveAdm && <span className="inline-flex items-center gap-1"><Calendar className="w-3 h-3" />Adm: {new Date(effectiveAdm + 'T00:00:00').toLocaleDateString('pt-BR')}</span>}
                       {f.ultima_ferias && <span className="inline-flex items-center gap-1 text-teal-600 font-medium">Férias: {new Date(f.ultima_ferias + 'T00:00:00').toLocaleDateString('pt-BR')}</span>}
                     </div>
                   )}

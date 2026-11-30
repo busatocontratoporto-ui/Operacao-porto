@@ -302,59 +302,191 @@ export async function parseColaboradoresWorkbook(buffer: ArrayBuffer): Promise<P
   return Array.from(map.values());
 }
 
+import type { DpVacationMeta } from './ferias-dominio-service';
+
 export type FeriasSituacao = 'VENCIDA' | 'VENCENDO' | 'EM_DIA' | 'SEM_DATA';
 
 export interface FeriasElegibilidade {
-  dataBase: string | null; // última férias (preferencial) ou data de admissão
-  origemBase: 'ULTIMA_FERIAS' | 'ADMISSAO' | null;
-  proximoVencimento: string | null; // dataBase + 1 ano
+  dataBase: string | null; // início aquisitivo DP, última férias ou data de admissão
+  origemBase: 'DP_RELATORIO' | 'ULTIMA_FERIAS' | 'ADMISSAO' | null;
+  proximoVencimento: string | null; // Limite p/ Gozo (se concessivo aberto) ou Fim Aquisitivo
+  limiteGozo: string | null; // Data limite máxima CLT antes de dobrar
+  inicioAquisitivo: string | null;
+  fimAquisitivo: string | null;
+  feriasVencidasCount: number; // 0 ou 1+ períodos aquisitivos completos em aberto
+  feriasProporcionais: string | null; // ex: "08/12"
+  diasDireito: number | null; // ex: 30, 22.5, 20
+  diasAfastamento: number;
+  diasFaltas: number;
+  codigoDp: number | null;
   diasParaVencer: number | null;
+  diasParaLimiteGozo: number | null;
   situacao: FeriasSituacao;
+}
+
+function toIsoLocal(dt: Date): string {
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+    dt.getDate()
+  ).padStart(2, '0')}`;
 }
 
 export function calcularSituacaoFerias(
   dataAdmissao?: string | null,
-  ultimaFerias?: string | null
+  ultimaFerias?: string | null,
+  dpMeta?: DpVacationMeta | null
 ): FeriasElegibilidade {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayIso = toIsoLocal(today);
+
+  // 1. Caso possua dados oficiais do Relatório DP (Domínio Sistemas)
+  if (dpMeta && dpMeta.inicioAquisitivo && dpMeta.fimAquisitivo && dpMeta.limiteGozo) {
+    // Se o usuário registrou uma última férias concluída após o fim do 1º período aquisitivo do PDF,
+    // avança automaticamente para o 2º período aquisitivo (se existir no relatório).
+    const quitouPrimeiroPeriodo =
+      Boolean(ultimaFerias && ultimaFerias > dpMeta.fimAquisitivo);
+
+    if (!quitouPrimeiroPeriodo) {
+      const limDate = new Date(`${dpMeta.limiteGozo}T00:00:00`);
+      const fimAqDate = new Date(`${dpMeta.fimAquisitivo}T00:00:00`);
+      const diasParaLimite = Math.round((limDate.getTime() - today.getTime()) / 86400000);
+      const diasParaFimAq = Math.round((fimAqDate.getTime() - today.getTime()) / 86400000);
+
+      const temPeriodoVencido = dpMeta.feriasVencidas >= 1 || dpMeta.fimAquisitivo <= todayIso;
+
+      let situacao: FeriasSituacao = 'EM_DIA';
+      if (temPeriodoVencido) {
+        // <= 60 dias para o Limite p/ Gozo (ou já estourado) = Crítico / Risco de Dobra CLT
+        situacao = diasParaLimite <= 60 ? 'VENCIDA' : 'VENCENDO';
+      }
+
+      return {
+        dataBase: dpMeta.inicioAquisitivo,
+        origemBase: 'DP_RELATORIO',
+        proximoVencimento: temPeriodoVencido ? dpMeta.limiteGozo : dpMeta.fimAquisitivo,
+        limiteGozo: dpMeta.limiteGozo,
+        inicioAquisitivo: dpMeta.inicioAquisitivo,
+        fimAquisitivo: dpMeta.fimAquisitivo,
+        feriasVencidasCount: temPeriodoVencido ? Math.max(1, dpMeta.feriasVencidas) : 0,
+        feriasProporcionais: dpMeta.feriasProporcionais,
+        diasDireito: dpMeta.diasDireito,
+        diasAfastamento: dpMeta.diasAfastamento || 0,
+        diasFaltas: dpMeta.diasFaltas || 0,
+        codigoDp: dpMeta.codigo || null,
+        diasParaVencer: temPeriodoVencido ? diasParaLimite : diasParaFimAq,
+        diasParaLimiteGozo: diasParaLimite,
+        situacao,
+      };
+    }
+
+    if (dpMeta.inicioAquisitivo2 && dpMeta.fimAquisitivo2 && dpMeta.limiteGozo2) {
+      const limDate2 = new Date(`${dpMeta.limiteGozo2}T00:00:00`);
+      const fimAqDate2 = new Date(`${dpMeta.fimAquisitivo2}T00:00:00`);
+      const diasParaLimite2 = Math.round((limDate2.getTime() - today.getTime()) / 86400000);
+      const diasParaFimAq2 = Math.round((fimAqDate2.getTime() - today.getTime()) / 86400000);
+      const temPeriodoVencido2 = dpMeta.fimAquisitivo2 <= todayIso;
+
+      return {
+        dataBase: dpMeta.inicioAquisitivo2,
+        origemBase: 'DP_RELATORIO',
+        proximoVencimento: temPeriodoVencido2 ? dpMeta.limiteGozo2 : dpMeta.fimAquisitivo2,
+        limiteGozo: dpMeta.limiteGozo2,
+        inicioAquisitivo: dpMeta.inicioAquisitivo2,
+        fimAquisitivo: dpMeta.fimAquisitivo2,
+        feriasVencidasCount: temPeriodoVencido2 ? 1 : 0,
+        feriasProporcionais: dpMeta.feriasProporcionais,
+        diasDireito: dpMeta.diasDireito2 ?? 30,
+        diasAfastamento: dpMeta.diasAfastamento || 0,
+        diasFaltas: dpMeta.diasFaltas || 0,
+        codigoDp: dpMeta.codigo || null,
+        diasParaVencer: temPeriodoVencido2 ? diasParaLimite2 : diasParaFimAq2,
+        diasParaLimiteGozo: diasParaLimite2,
+        situacao: temPeriodoVencido2
+          ? diasParaLimite2 <= 60
+            ? 'VENCIDA'
+            : 'VENCENDO'
+          : 'EM_DIA',
+      };
+    }
+  }
+
+  // 2. Fallback: Cálculo CLT padrão a partir de Última Férias ou Data de Admissão
   const baseStr = ultimaFerias || dataAdmissao || null;
   if (!baseStr) {
     return {
       dataBase: null,
       origemBase: null,
       proximoVencimento: null,
+      limiteGozo: null,
+      inicioAquisitivo: null,
+      fimAquisitivo: null,
+      feriasVencidasCount: 0,
+      feriasProporcionais: null,
+      diasDireito: null,
+      diasAfastamento: 0,
+      diasFaltas: 0,
+      codigoDp: null,
       diasParaVencer: null,
+      diasParaLimiteGozo: null,
       situacao: 'SEM_DATA',
     };
   }
+
   const baseDate = new Date(`${baseStr}T00:00:00`);
   if (isNaN(baseDate.getTime())) {
     return {
       dataBase: null,
       origemBase: null,
       proximoVencimento: null,
+      limiteGozo: null,
+      inicioAquisitivo: null,
+      fimAquisitivo: null,
+      feriasVencidasCount: 0,
+      feriasProporcionais: null,
+      diasDireito: null,
+      diasAfastamento: 0,
+      diasFaltas: 0,
+      codigoDp: null,
       diasParaVencer: null,
+      diasParaLimiteGozo: null,
       situacao: 'SEM_DATA',
     };
   }
-  const venc = new Date(baseDate);
-  venc.setFullYear(venc.getFullYear() + 1);
-  const vencIso = `${venc.getFullYear()}-${String(venc.getMonth() + 1).padStart(2, '0')}-${String(
-    venc.getDate()
-  ).padStart(2, '0')}`;
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const diffDays = Math.round((venc.getTime() - today.getTime()) / 86400000);
+  const fimAq = new Date(baseDate);
+  fimAq.setFullYear(fimAq.getFullYear() + 1);
+  fimAq.setDate(fimAq.getDate() - 1);
+  const fimAqIso = toIsoLocal(fimAq);
+
+  // Limite concessivo p/ gozo: fim aquisitivo + 11 meses (30 dias antes da dobra)
+  const limConcessivo = new Date(fimAq);
+  limConcessivo.setMonth(limConcessivo.getMonth() + 11);
+  const limIso = toIsoLocal(limConcessivo);
+
+  const diasParaFimAq = Math.round((fimAq.getTime() - today.getTime()) / 86400000);
+  const diasParaLimite = Math.round((limConcessivo.getTime() - today.getTime()) / 86400000);
+  const concluiuAquisitivo = fimAqIso <= todayIso;
 
   let situacao: FeriasSituacao = 'EM_DIA';
-  if (diffDays <= 0) situacao = 'VENCIDA';
-  else if (diffDays <= 60) situacao = 'VENCENDO';
+  if (concluiuAquisitivo) {
+    situacao = diasParaLimite <= 60 ? 'VENCIDA' : 'VENCENDO';
+  }
 
   return {
     dataBase: baseStr,
     origemBase: ultimaFerias ? 'ULTIMA_FERIAS' : 'ADMISSAO',
-    proximoVencimento: vencIso,
-    diasParaVencer: diffDays,
+    proximoVencimento: concluiuAquisitivo ? limIso : fimAqIso,
+    limiteGozo: limIso,
+    inicioAquisitivo: baseStr,
+    fimAquisitivo: fimAqIso,
+    feriasVencidasCount: concluiuAquisitivo ? 1 : 0,
+    feriasProporcionais: null,
+    diasDireito: concluiuAquisitivo ? 30 : null,
+    diasAfastamento: 0,
+    diasFaltas: 0,
+    codigoDp: null,
+    diasParaVencer: concluiuAquisitivo ? diasParaLimite : diasParaFimAq,
+    diasParaLimiteGozo: diasParaLimite,
     situacao,
   };
 }

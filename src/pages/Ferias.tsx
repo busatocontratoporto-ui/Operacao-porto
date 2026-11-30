@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import {
   Palmtree, Plus, Trash2, Pencil, Upload, Download, Search,
-  Sun, AlertTriangle, CheckCircle2, Calendar, Eye, Building2
+  Sun, CheckCircle2, Calendar, Eye, RefreshCw, Loader2, FileText
 } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,15 @@ import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { readExcelRows, parseExcelDate, writeExcelFile } from '@/lib/excel';
 import { calcularSituacaoFerias } from '@/lib/colaboradores-import';
+import {
+  decodeDpVacationMeta,
+  findSeedForEmployeeName,
+  parseDominioFeriasPdf,
+  recordToDpMeta,
+  syncDominioFeriasToSupabase,
+  type DpVacationMeta,
+} from '@/lib/ferias-dominio-service';
+import { FERIAS_PORTO_SEED } from '@/lib/ferias-porto-seed';
 import { usePermissions } from '@/hooks/usePermissions';
 import { ColaboradorSearchSelect } from '@/components/colaboradores/ColaboradorSearchSelect';
 
@@ -28,6 +37,8 @@ interface VacationRecord {
   start_date: string | null;
   end_date: string | null;
   remaining_days: number | null;
+  last_vacation_year1?: string | null;
+  last_vacation_year2?: string | null;
   observation: string;
   employee_name?: string;
   turno?: string;
@@ -53,9 +64,15 @@ const MESES = [
   'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
 ];
 
+const AUTO_SYNC_STORAGE_KEY = 'busato_ferias_dp_synced_20261109_v1';
+
 function formatDate(d: string | null | undefined) {
   if (!d) return '—';
   return new Date(d + 'T00:00:00').toLocaleDateString('pt-BR');
+}
+
+function hasScheduledVacation(v?: VacationRecord | null): boolean {
+  return Boolean(v && (v.start_date || (v.scheduled_month && v.scheduled_month.trim() !== '')));
 }
 
 export default function Ferias() {
@@ -65,6 +82,7 @@ export default function Ferias() {
   const [funcionarios, setFuncionarios] = useState<Func[]>([]);
   const [vacations, setVacations] = useState<VacationRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncingDp, setSyncingDp] = useState(false);
 
   const [feriasFilter, setFeriasFilter] = useState<'TODOS' | 'VENCIDA' | 'VENCENDO' | 'EM_DIA' | 'SEM_DATA'>('TODOS');
   const [monthFilter, setMonthFilter] = useState<string>('todos');
@@ -74,6 +92,7 @@ export default function Ferias() {
   const [vacDialogOpen, setVacDialogOpen] = useState(false);
   const [editVacDialogOpen, setEditVacDialogOpen] = useState(false);
   const feriasFileRef = useRef<HTMLInputElement>(null);
+  const didCheckAutoSyncRef = useRef(false);
 
   const [vacForm, setVacForm] = useState({
     employee_id: '',
@@ -115,19 +134,58 @@ export default function Ferias() {
     const empIds = new Set(funcs.map((f) => f.id));
     const mapById = Object.fromEntries(funcs.map((f) => [f.id, f]));
 
-    setVacations(
-      (vacRes.data || [])
-        .filter((v) => empIds.has(v.employee_id))
-        .map((v) => ({
-          ...v,
-          employee_name: mapById[v.employee_id]?.nome || 'Colaborador',
-          turno: mapById[v.employee_id]?.turno,
-          letra: mapById[v.employee_id]?.letra,
-          cargo: mapById[v.employee_id]?.cargo,
-          departamento: mapById[v.employee_id]?.departamento,
-        }))
-    );
+    const loadedVacs: VacationRecord[] = (vacRes.data || [])
+      .filter((v) => empIds.has(v.employee_id))
+      .map((v) => ({
+        ...v,
+        observation: v.observation || '',
+        scheduled_month: v.scheduled_month || '',
+        days_count: v.days_count || 30,
+        employee_name: mapById[v.employee_id]?.nome || 'Colaborador',
+        turno: mapById[v.employee_id]?.turno,
+        letra: mapById[v.employee_id]?.letra,
+        cargo: mapById[v.employee_id]?.cargo,
+        departamento: mapById[v.employee_id]?.departamento,
+      }));
+
+    setVacations(loadedVacs);
     setLoading(false);
+
+    // Auto-sincroniza na primeira visita caso a base oficial DP Porto ainda não esteja gravada no banco
+    if (!didCheckAutoSyncRef.current && (canCreate('ferias') || canEdit('ferias'))) {
+      didCheckAutoSyncRef.current = true;
+      const syncedMetaCount = loadedVacs.filter((v) => Boolean(decodeDpVacationMeta(v.last_vacation_year2))).length;
+      const alreadySyncedFlag = localStorage.getItem(AUTO_SYNC_STORAGE_KEY) === '1';
+      if (syncedMetaCount < 90 && !alreadySyncedFlag) {
+        handleSyncOfficialDpSeed(true);
+      }
+    }
+  }
+
+  async function handleSyncOfficialDpSeed(silentStart = false) {
+    if (!canCreate('ferias') && !canEdit('ferias')) {
+      toast.error('Sem permissão para sincronizar dados de férias.');
+      return;
+    }
+    setSyncingDp(true);
+    if (!silentStart) {
+      toast.info('Sincronizando os 108 colaboradores do relatório oficial de Férias DP...');
+    }
+    try {
+      const res = await syncDominioFeriasToSupabase(FERIAS_PORTO_SEED, { createMissing: true });
+      localStorage.setItem(AUTO_SYNC_STORAGE_KEY, '1');
+      toast.success(
+        `Base DP Porto sincronizada: ${res.syncedVacations} controles de férias, ${res.updatedEmployees} admissões atualizadas${
+          res.createdEmployees > 0 ? ` e ${res.createdEmployees} novo(s) colaborador(es)` : ''
+        }!`
+      );
+      await fetchData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Falha ao sincronizar base DP.';
+      toast.error('Erro na sincronização DP: ' + msg);
+    } finally {
+      setSyncingDp(false);
+    }
   }
 
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -135,11 +193,18 @@ export default function Ferias() {
   const vencimentoRows = useMemo(() => {
     return funcionarios.map((f) => {
       const vac = vacations.find((v) => v.employee_id === f.id);
+      const dbMeta = decodeDpVacationMeta(vac?.last_vacation_year2);
+      const seedRec = !dbMeta ? findSeedForEmployeeName(f.nome) : null;
+      const dpMeta: DpVacationMeta | null = dbMeta || (seedRec ? recordToDpMeta(seedRec) : null);
+
+      const effectiveAdmissao = f.data_admissao || seedRec?.dataAdmissao || null;
       const effectiveUltima =
         f.ultima_ferias ||
         (vac?.end_date && vac.end_date <= todayIso ? vac.end_date : null);
-      const sit = calcularSituacaoFerias(f.data_admissao, effectiveUltima);
-      return { func: f, vac, effectiveUltima, sit };
+
+      const sit = calcularSituacaoFerias(effectiveAdmissao, effectiveUltima, dpMeta);
+      const isScheduled = hasScheduledVacation(vac);
+      return { func: f, vac, dpMeta, effectiveAdmissao, effectiveUltima, sit, isScheduled };
     });
   }, [funcionarios, vacations, todayIso]);
 
@@ -148,15 +213,22 @@ export default function Ferias() {
   const emDiaCount = vencimentoRows.filter((r) => r.sit.situacao === 'EM_DIA').length;
   const semDataCount = vencimentoRows.filter((r) => r.sit.situacao === 'SEM_DATA').length;
 
+  const scheduledVacationsOnly = useMemo(
+    () => vacations.filter((v) => hasScheduledVacation(v)),
+    [vacations]
+  );
+
   const emFeriasHoje = useMemo(() => {
-    return vacations.filter((v) => v.start_date && v.end_date && todayIso >= v.start_date && todayIso <= v.end_date);
-  }, [vacations, todayIso]);
+    return scheduledVacationsOnly.filter(
+      (v) => v.start_date && v.end_date && todayIso >= v.start_date && todayIso <= v.end_date
+    );
+  }, [scheduledVacationsOnly, todayIso]);
 
   const proximasSaidas = useMemo(() => {
-    return vacations
+    return scheduledVacationsOnly
       .filter((v) => (v.start_date && v.start_date > todayIso) || (!v.start_date && v.scheduled_month))
       .sort((a, b) => (a.start_date || '9999').localeCompare(b.start_date || '9999'));
-  }, [vacations, todayIso]);
+  }, [scheduledVacationsOnly, todayIso]);
 
   const filteredVencimentos = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -167,7 +239,8 @@ export default function Ferias() {
           return (
             r.func.nome.toLowerCase().includes(q) ||
             r.func.cargo.toLowerCase().includes(q) ||
-            (r.func.departamento || '').toLowerCase().includes(q)
+            (r.func.departamento || '').toLowerCase().includes(q) ||
+            String(r.sit.codigoDp || '').includes(q)
           );
         }
         return true;
@@ -177,13 +250,17 @@ export default function Ferias() {
         if (prio[a.sit.situacao] !== prio[b.sit.situacao]) {
           return prio[a.sit.situacao] - prio[b.sit.situacao];
         }
+        // Dentro da mesma categoria, ordena pelo Limite p/ Gozo / Vencimento mais próximo
+        const da = a.sit.limiteGozo || a.sit.proximoVencimento || '9999-12-31';
+        const db = b.sit.limiteGozo || b.sit.proximoVencimento || '9999-12-31';
+        if (da !== db) return da.localeCompare(db);
         return a.func.nome.localeCompare(b.func.nome);
       });
   }, [vencimentoRows, feriasFilter, search]);
 
   const filteredVacations = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return vacations.filter((v) => {
+    return scheduledVacationsOnly.filter((v) => {
       if (monthFilter !== 'todos' && (v.scheduled_month || '').toLowerCase() !== monthFilter.toLowerCase()) return false;
       if (q) {
         return (
@@ -193,7 +270,7 @@ export default function Ferias() {
       }
       return true;
     });
-  }, [vacations, monthFilter, search]);
+  }, [scheduledVacationsOnly, monthFilter, search]);
 
   async function handleUpdateEmpDates(empId: string, field: 'data_admissao' | 'ultima_ferias', value: string) {
     if (!canEdit('ferias') && !canEdit('colaboradores')) {
@@ -224,6 +301,7 @@ export default function Ferias() {
       toast.error('Selecione o colaborador.');
       return;
     }
+    const existingVac = vacations.find((v) => v.employee_id === vacForm.employee_id);
     const { error } = await supabase.from('vacation_control').upsert(
       {
         employee_id: vacForm.employee_id,
@@ -232,10 +310,12 @@ export default function Ferias() {
         start_date: vacForm.start_date || null,
         end_date: vacForm.end_date || null,
         observation: vacForm.observation,
+        last_vacation_year1: existingVac?.last_vacation_year1 ?? '',
+        last_vacation_year2: existingVac?.last_vacation_year2 ?? '',
         remaining_days:
           vacForm.start_date && vacForm.end_date
             ? Math.ceil((new Date(vacForm.end_date).getTime() - new Date().getTime()) / 86400000)
-            : null,
+            : existingVac?.remaining_days ?? 30,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'employee_id' }
@@ -295,12 +375,32 @@ export default function Ferias() {
     fetchData();
   }
 
-  async function deleteVacation(id: string) {
+  async function deleteVacation(v: VacationRecord) {
     if (!canDelete('ferias')) {
       toast.error('Sem permissão para excluir programação de férias.');
       return;
     }
-    const { error } = await supabase.from('vacation_control').delete().eq('id', id);
+    // Se possui metadados do DP, limpa apenas o agendamento preservando o histórico aquisitivo DP
+    if (v.last_vacation_year2) {
+      const { error } = await supabase
+        .from('vacation_control')
+        .update({
+          scheduled_month: '',
+          start_date: null,
+          end_date: null,
+          observation: '',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', v.id);
+      if (error) toast.error('Erro ao limpar programação: ' + error.message);
+      else {
+        toast.success('Programação de férias removida.');
+        fetchData();
+      }
+      return;
+    }
+
+    const { error } = await supabase.from('vacation_control').delete().eq('id', v.id);
     if (error) toast.error('Erro ao remover: ' + error.message);
     else {
       toast.success('Programação removida.');
@@ -311,18 +411,42 @@ export default function Ferias() {
   async function handleImportFerias(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    setSyncingDp(true);
     try {
       const data = await file.arrayBuffer();
+
+      // 1. Se for PDF (Relatório "PROGRAMAÇÃO DE FÉRIAS" Domínio Sistemas)
+      if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
+        const pdfRecords = await parseDominioFeriasPdf(data);
+        if (pdfRecords.length === 0) {
+          toast.error('Nenhum registro de férias reconhecido neste PDF. Utilize o relatório "Programação de Férias" do sistema Domínio.');
+          setSyncingDp(false);
+          if (feriasFileRef.current) feriasFileRef.current.value = '';
+          return;
+        }
+        const res = await syncDominioFeriasToSupabase(pdfRecords, { createMissing: true });
+        localStorage.setItem(AUTO_SYNC_STORAGE_KEY, '1');
+        toast.success(
+          `PDF importado com sucesso: ${res.syncedVacations} colaboradores sincronizados (${res.updatedEmployees} admissões atualizadas)!`
+        );
+        await fetchData();
+        setSyncingDp(false);
+        if (feriasFileRef.current) feriasFileRef.current.value = '';
+        return;
+      }
+
+      // 2. Se for planilha Excel / CSV
       const rows = await readExcelRows(data);
       const nameToId = Object.fromEntries(funcionarios.map((f) => [f.nome.toLowerCase().trim(), f.id]));
+      const existingByEmp = Object.fromEntries(vacations.map((v) => [v.employee_id, v]));
       let imported = 0;
 
       for (const row of rows) {
         const nome = String(row['Nome'] || row['nome'] || row['Colaborador'] || row['colaborador'] || '').toLowerCase().trim();
         const empId = nameToId[nome];
         if (!empId) continue;
-        const startDate = parseExcelDate(row['Início'] || row['inicio'] || row['Start']) || '';
-        const endDate = parseExcelDate(row['Fim'] || row['fim'] || row['End']) || '';
+        const startDate = parseExcelDate(row['Início'] || row['inicio'] || row['Início Férias'] || row['Start']) || '';
+        const endDate = parseExcelDate(row['Fim'] || row['fim'] || row['Fim Férias'] || row['End']) || '';
         const admDate = parseExcelDate(row['Admissão'] || row['Data Admissão'] || row['data_admissao']);
         const ultDate = parseExcelDate(row['Última Férias'] || row['Ultima Ferias'] || row['ultima_ferias']);
 
@@ -333,44 +457,64 @@ export default function Ferias() {
           await supabase.from('funcionarios').update(patch).eq('id', empId);
         }
 
+        const prevVac = existingByEmp[empId];
         await supabase.from('vacation_control').upsert(
           {
             employee_id: empId,
-            days_count: parseInt(String(row['Dias'] || row['dias'] || '30')) || 30,
-            scheduled_month: String(row['Mês'] || row['mes'] || ''),
-            start_date: startDate || null,
-            end_date: endDate || null,
-            observation: String(row['Observação'] || row['observacao'] || ''),
+            days_count: parseInt(String(row['Dias'] || row['dias'] || prevVac?.days_count || '30')) || 30,
+            scheduled_month: String(row['Mês'] || row['Mês Programado'] || row['mes'] || prevVac?.scheduled_month || ''),
+            start_date: startDate || prevVac?.start_date || null,
+            end_date: endDate || prevVac?.end_date || null,
+            last_vacation_year1: prevVac?.last_vacation_year1 || '',
+            last_vacation_year2: prevVac?.last_vacation_year2 || '',
+            observation: String(row['Observação'] || row['observacao'] || prevVac?.observation || ''),
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'employee_id' }
         );
         imported++;
       }
-      toast.success(`${imported} registro(s) de férias importado(s)!`);
-      fetchData();
-    } catch {
-      toast.error('Erro ao importar arquivo de férias.');
+      toast.success(`${imported} registro(s) de férias importado(s) da planilha!`);
+      await fetchData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Erro ao processar arquivo.';
+      toast.error('Erro ao importar arquivo de férias: ' + msg);
+    } finally {
+      setSyncingDp(false);
+      if (feriasFileRef.current) feriasFileRef.current.value = '';
     }
-    if (feriasFileRef.current) feriasFileRef.current.value = '';
   }
 
   async function handleExportExcel() {
-    const rows = filteredVencimentos.map(({ func: f, vac, sit }) => ({
+    const rows = filteredVencimentos.map(({ func: f, vac, effectiveAdmissao, sit, isScheduled }) => ({
+      'Cód. DP': sit.codigoDp || '',
       Colaborador: f.nome,
       Cargo: f.cargo,
       Contrato: f.departamento,
       Turno: `${f.letra || ''} ${f.turno || ''}`.trim(),
-      'Data Admissão': formatDate(f.data_admissao),
+      'Data Admissão': formatDate(effectiveAdmissao),
+      'Início Aquisitivo': formatDate(sit.inicioAquisitivo),
+      'Fim Aquisitivo': formatDate(sit.fimAquisitivo),
+      'Fer. Venc.': sit.feriasVencidasCount,
+      'Fer. Prop.': sit.feriasProporcionais || '',
+      'Dias Direito': sit.diasDireito ?? '',
+      'Limite p/ Gozo (CLT)': formatDate(sit.limiteGozo || sit.proximoVencimento),
+      'Dias Afastamento': sit.diasAfastamento || 0,
+      Situação:
+        sit.situacao === 'VENCIDA'
+          ? 'CRÍTICO / RISCO DOBRA (<= 60d)'
+          : sit.situacao === 'VENCENDO'
+            ? 'PERÍODO VENCIDO (CONCESSIVO ABERTO)'
+            : sit.situacao === 'EM_DIA'
+              ? 'EM PERÍODO AQUISITIVO'
+              : 'SEM DATA',
       'Última Férias': formatDate(f.ultima_ferias),
-      'Próximo Vencimento': formatDate(sit.proximoVencimento),
-      Situação: sit.situacao,
-      'Mês Programado': vac?.scheduled_month || '',
-      'Início Férias': formatDate(vac?.start_date),
-      'Fim Férias': formatDate(vac?.end_date),
-      Dias: vac?.days_count || '',
+      'Mês Programado': isScheduled ? vac?.scheduled_month || '' : '',
+      'Início Férias': isScheduled ? formatDate(vac?.start_date) : '—',
+      'Fim Férias': isScheduled ? formatDate(vac?.end_date) : '—',
+      'Dias Programados': isScheduled ? vac?.days_count || '' : '',
     }));
-    await writeExcelFile(rows, 'Gestao_Ferias', `Controle_Ferias_${todayIso}.xlsx`);
+    await writeExcelFile(rows, 'Gestao_Ferias_DP', `Controle_Ferias_Porto_${todayIso}.xlsx`);
   }
 
   return (
@@ -379,10 +523,10 @@ export default function Ferias() {
       <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Palmtree className="w-6 h-6 text-teal-600" /> Gestão de Férias & Vencimentos
+            <Palmtree className="w-6 h-6 text-teal-600" /> Gestão de Férias, Admissão & Limite Concessivo
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Controle de períodos aquisitivos baseado na admissão e última férias, férias em andamento e programação anual
+            Controle integrado ao relatório oficial do DP (Domínio): Admissão, Período Aquisitivo, Avos, Limite p/ Gozo (CLT) e Programação
           </p>
         </div>
 
@@ -391,11 +535,35 @@ export default function Ferias() {
             <Download className="w-3.5 h-3.5 mr-1.5" /> Exportar Excel
           </Button>
 
+          {(canCreate('ferias') || canEdit('ferias')) && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleSyncOfficialDpSeed(false)}
+              disabled={syncingDp}
+              className="border-teal-500/40 text-teal-700 dark:text-teal-400 hover:bg-teal-500/10"
+              title="Sincroniza os 108 colaboradores do relatório Programação de Férias - Porto.pdf"
+            >
+              {syncingDp ? (
+                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+              )}
+              Sincronizar Base DP (108)
+            </Button>
+          )}
+
           {canCreate('ferias') && (
             <>
-              <input ref={feriasFileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleImportFerias} />
-              <Button variant="outline" size="sm" onClick={() => feriasFileRef.current?.click()}>
-                <Upload className="w-3.5 h-3.5 mr-1.5" /> Importar Férias
+              <input
+                ref={feriasFileRef}
+                type="file"
+                accept=".pdf,.xlsx,.xls,.csv"
+                className="hidden"
+                onChange={handleImportFerias}
+              />
+              <Button variant="outline" size="sm" onClick={() => feriasFileRef.current?.click()} disabled={syncingDp}>
+                <Upload className="w-3.5 h-3.5 mr-1.5" /> Importar PDF / Excel
               </Button>
               <Button size="sm" onClick={() => setVacDialogOpen(true)}>
                 <Plus className="w-4 h-4 mr-1.5" /> Programar Férias
@@ -407,13 +575,25 @@ export default function Ferias() {
 
       {/* KPIs */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-        <button type="button" onClick={() => setFeriasFilter(feriasFilter === 'VENCIDA' ? 'TODOS' : 'VENCIDA')} className="kpi-card danger text-left hover:ring-2 hover:ring-destructive/40 transition-all">
+        <button
+          type="button"
+          onClick={() => setFeriasFilter(feriasFilter === 'VENCIDA' ? 'TODOS' : 'VENCIDA')}
+          className="kpi-card danger text-left hover:ring-2 hover:ring-destructive/40 transition-all"
+        >
           <p className="text-2xl font-bold text-destructive">{vencidasCount}</p>
-          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">Férias Vencidas</p>
+          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">
+            Risco Dobra (Limite ≤ 60d)
+          </p>
         </button>
-        <button type="button" onClick={() => setFeriasFilter(feriasFilter === 'VENCENDO' ? 'TODOS' : 'VENCENDO')} className="kpi-card warning text-left hover:ring-2 hover:ring-warning/40 transition-all">
+        <button
+          type="button"
+          onClick={() => setFeriasFilter(feriasFilter === 'VENCENDO' ? 'TODOS' : 'VENCENDO')}
+          className="kpi-card warning text-left hover:ring-2 hover:ring-warning/40 transition-all"
+        >
           <p className="text-2xl font-bold text-amber-600">{vencendoCount}</p>
-          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">Vencem em ≤ 60 dias</p>
+          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">
+            1 Férias Vencida (A Agendar)
+          </p>
         </button>
         <div className="kpi-card success">
           <p className="text-2xl font-bold text-teal-600">{emFeriasHoje.length}</p>
@@ -421,11 +601,17 @@ export default function Ferias() {
         </div>
         <div className="kpi-card">
           <p className="text-2xl font-bold text-primary">{proximasSaidas.length}</p>
-          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">Programadas</p>
+          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">Saídas Programadas</p>
         </div>
-        <button type="button" onClick={() => setFeriasFilter(feriasFilter === 'EM_DIA' ? 'TODOS' : 'EM_DIA')} className="kpi-card success text-left hover:ring-2 hover:ring-emerald-500/40 transition-all">
+        <button
+          type="button"
+          onClick={() => setFeriasFilter(feriasFilter === 'EM_DIA' ? 'TODOS' : 'EM_DIA')}
+          className="kpi-card success text-left hover:ring-2 hover:ring-emerald-500/40 transition-all"
+        >
           <p className="text-2xl font-bold text-emerald-600">{emDiaCount}</p>
-          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">Período em Dia ({semDataCount} s/ data)</p>
+          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">
+            Em Aquisitivo ({semDataCount} s/ data)
+          </p>
         </button>
       </div>
 
@@ -434,7 +620,7 @@ export default function Ferias() {
         <div className="relative w-full sm:w-80">
           <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
           <Input
-            placeholder="Buscar colaborador ou cargo..."
+            placeholder="Buscar por nome, matrícula DP ou cargo..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9 h-9 text-xs"
@@ -442,12 +628,12 @@ export default function Ferias() {
         </div>
         <div className="flex flex-wrap gap-1.5 w-full sm:w-auto">
           {([
-            { id: 'TODOS', label: 'Todos' },
-            { id: 'VENCIDA', label: `🔴 Vencidas (${vencidasCount})` },
-            { id: 'VENCENDO', label: `🟡 ≤ 60 dias (${vencendoCount})` },
-            { id: 'EM_DIA', label: `🟢 Em dia (${emDiaCount})` },
-            { id: 'SEM_DATA', label: `⚪ Sem data (${semDataCount})` },
-          ] as const).map((b) => (
+            { id: 'TODOS', label: `Todos (${vencimentoRows.length})` },
+            { id: 'VENCIDA', label: `🔴 Limite ≤ 60d (${vencidasCount})` },
+            { id: 'VENCENDO', label: `🟠 Férias Vencidas (${vencendoCount})` },
+            { id: 'EM_DIA', label: `🟢 Em Aquisitivo (${emDiaCount})` },
+            ...(semDataCount > 0 ? [{ id: 'SEM_DATA' as const, label: `⚪ Sem data (${semDataCount})` }] : []),
+          ]).map((b) => (
             <Button
               key={b.id}
               size="sm"
@@ -464,40 +650,46 @@ export default function Ferias() {
       <Tabs defaultValue="vencimentos" className="w-full">
         <TabsList className="bg-card border border-border p-1 h-auto flex-wrap mb-4">
           <TabsTrigger value="vencimentos" className="text-xs sm:text-sm px-4 py-2">
-            Gestão de Vencimentos ({filteredVencimentos.length})
+            Controle Aquisitivo & Limite DP ({filteredVencimentos.length})
           </TabsTrigger>
           <TabsTrigger value="ativas" className="text-xs sm:text-sm px-4 py-2">
             Em Férias Hoje & Próximas ({emFeriasHoje.length + proximasSaidas.length})
           </TabsTrigger>
           <TabsTrigger value="programacao" className="text-xs sm:text-sm px-4 py-2">
-            Programação Completa ({filteredVacations.length})
+            Programação Agendada ({filteredVacations.length})
           </TabsTrigger>
         </TabsList>
 
         {/* ABA 1: GESTÃO DE VENCIMENTOS */}
         <TabsContent value="vencimentos">
           <div className="corporate-section p-5 space-y-3">
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-primary" /> Controle Aquisitivo por Colaborador (Admissão & Última Férias)
-              </h3>
-              <p className="text-xs text-muted-foreground mt-1">
-                Altere diretamente na linha a <strong>Data de Admissão</strong> ou a <strong>Última Data de Férias</strong> para atualizar automaticamente o próximo vencimento.
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-primary" /> Espelho Oficial DP — Admissão, Período Aquisitivo & Limite p/ Gozo
+                </h3>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Ordenado automaticamente pela urgência do <strong>Limite p/ Gozo (CLT)</strong>. Você também pode importar novos PDFs emitidos pelo Domínio Sistemas.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg bg-muted/60 text-muted-foreground">
+                <FileText className="w-3.5 h-3.5 text-teal-600" /> Depto 5 — Porto ES
+              </span>
             </div>
 
             {loading ? (
               <p className="text-center py-10 text-sm text-muted-foreground">Carregando colaboradores...</p>
             ) : (
-              <div className="overflow-x-auto max-h-[540px] overflow-y-auto border border-border/60 rounded-xl">
+              <div className="overflow-x-auto max-h-[580px] overflow-y-auto border border-border/60 rounded-xl">
                 <table className="w-full text-xs">
                   <thead className="sticky top-0 bg-muted/95 backdrop-blur-sm z-10 border-b border-border">
                     <tr>
                       <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Colaborador</th>
-                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Escala / Turno</th>
+                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Escala</th>
                       <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Data Admissão</th>
+                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Período Aquisitivo / Direito</th>
+                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Limite p/ Gozo (CLT)</th>
                       <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Última Férias</th>
-                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Próx. Vencimento</th>
                       <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Programação</th>
                       <th className="text-right px-3 py-2.5 font-bold uppercase text-muted-foreground">Ações</th>
                     </tr>
@@ -505,64 +697,117 @@ export default function Ferias() {
                   <tbody className="divide-y divide-border/50">
                     {filteredVencimentos.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="text-center py-10 text-muted-foreground">
+                        <td colSpan={8} className="text-center py-10 text-muted-foreground">
                           Nenhum colaborador encontrado para este filtro.
                         </td>
                       </tr>
                     ) : (
-                      filteredVencimentos.map(({ func: f, vac, sit }) => {
+                      filteredVencimentos.map(({ func: f, vac, effectiveAdmissao, sit, isScheduled }) => {
                         const isBusy = savingDatesId === f.id;
+                        const rowHighlight =
+                          sit.situacao === 'VENCIDA'
+                            ? 'bg-destructive/5 hover:bg-destructive/10'
+                            : 'hover:bg-muted/20';
+
                         return (
-                          <tr key={f.id} className="hover:bg-muted/20">
+                          <tr key={f.id} className={rowHighlight}>
                             <td className="px-3 py-2">
-                              <button onClick={() => navigate(`/funcionario/${f.id}`)} className="font-semibold text-foreground hover:text-primary hover:underline text-left">
-                                {f.nome}
-                              </button>
-                              <div className="text-[11px] text-muted-foreground">{f.cargo}</div>
+                              <div className="flex items-center gap-1.5">
+                                {sit.codigoDp && (
+                                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                                    #{sit.codigoDp}
+                                  </span>
+                                )}
+                                <button
+                                  onClick={() => navigate(`/funcionario/${f.id}`)}
+                                  className="font-semibold text-foreground hover:text-primary hover:underline text-left"
+                                >
+                                  {f.nome}
+                                </button>
+                              </div>
+                              <div className="flex items-center gap-2 mt-0.5">
+                                <span className="text-[11px] text-muted-foreground">{f.cargo}</span>
+                                {sit.diasAfastamento > 0 && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-orange-500/15 text-orange-700">
+                                    Afast. DP: {sit.diasAfastamento}d
+                                  </span>
+                                )}
+                              </div>
                             </td>
+
                             <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
                               <div className="font-medium">{f.letra ? `Letra ${f.letra}` : f.turno || '—'}</div>
                               <div className="text-[10px]">{f.turno || '—'}</div>
                             </td>
+
                             <td className="px-3 py-2">
                               <Input
                                 type="date"
-                                value={f.data_admissao || ''}
+                                value={effectiveAdmissao || ''}
                                 disabled={isBusy}
                                 onChange={(e) => handleUpdateEmpDates(f.id, 'data_admissao', e.target.value)}
-                                className="h-8 text-xs w-[136px]"
+                                className="h-8 text-xs w-[134px]"
                               />
                             </td>
-                            <td className="px-3 py-2">
-                              <Input
-                                type="date"
-                                value={f.ultima_ferias || ''}
-                                disabled={isBusy}
-                                onChange={(e) => handleUpdateEmpDates(f.id, 'ultima_ferias', e.target.value)}
-                                className="h-8 text-xs w-[136px]"
-                              />
+
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              {sit.inicioAquisitivo && sit.fimAquisitivo ? (
+                                <div>
+                                  <div className="font-semibold text-foreground">
+                                    {formatDate(sit.inicioAquisitivo)} → {formatDate(sit.fimAquisitivo)}
+                                  </div>
+                                  <div className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-1.5">
+                                    {sit.feriasVencidasCount >= 1 ? (
+                                      <span className="font-semibold text-amber-700 dark:text-amber-400">
+                                        1 Venc. (30d)
+                                      </span>
+                                    ) : (
+                                      <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                        Em aquisição
+                                      </span>
+                                    )}
+                                    {sit.feriasProporcionais && (
+                                      <span>• Prop: {sit.feriasProporcionais}</span>
+                                    )}
+                                    {sit.diasDireito !== null && sit.feriasVencidasCount === 0 && (
+                                      <span>({String(sit.diasDireito).replace('.', ',')}d)</span>
+                                    )}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
                             </td>
+
                             <td className="px-3 py-2 whitespace-nowrap">
                               {sit.situacao === 'VENCIDA' ? (
                                 <div>
                                   <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-destructive/15 text-destructive">
-                                    🔴 VENCIDA ({Math.abs(sit.diasParaVencer || 0)}d)
+                                    {(sit.diasParaLimiteGozo ?? 0) < 0
+                                      ? `🔴 DOBRA / EXPIRADO (${Math.abs(sit.diasParaLimiteGozo || 0)}d)`
+                                      : `🔴 LIMITE EM ${sit.diasParaLimiteGozo}d`}
                                   </span>
-                                  <div className="text-[10px] text-muted-foreground mt-0.5">{formatDate(sit.proximoVencimento)}</div>
+                                  <div className="text-[11px] font-bold text-destructive mt-0.5">
+                                    Limite: {formatDate(sit.limiteGozo || sit.proximoVencimento)}
+                                  </div>
                                 </div>
                               ) : sit.situacao === 'VENCENDO' ? (
                                 <div>
-                                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-700">
-                                    🟡 Vence em {sit.diasParaVencer}d
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400">
+                                    🟠 Agendar (Limite em {sit.diasParaLimiteGozo}d)
                                   </span>
-                                  <div className="text-[10px] text-muted-foreground mt-0.5">{formatDate(sit.proximoVencimento)}</div>
+                                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                                    Limite: <strong>{formatDate(sit.limiteGozo || sit.proximoVencimento)}</strong>
+                                  </div>
                                 </div>
                               ) : sit.situacao === 'EM_DIA' ? (
                                 <div>
-                                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/15 text-emerald-700">
-                                    🟢 Em dia ({sit.diasParaVencer}d)
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                                    🟢 Aquisitivo ({sit.diasParaVencer}d p/ fechar)
                                   </span>
-                                  <div className="text-[10px] text-muted-foreground mt-0.5">{formatDate(sit.proximoVencimento)}</div>
+                                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                                    Limite: {formatDate(sit.limiteGozo || sit.proximoVencimento)}
+                                  </div>
                                 </div>
                               ) : (
                                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground">
@@ -570,11 +815,24 @@ export default function Ferias() {
                                 </span>
                               )}
                             </td>
+
+                            <td className="px-3 py-2">
+                              <Input
+                                type="date"
+                                value={f.ultima_ferias || ''}
+                                disabled={isBusy}
+                                onChange={(e) => handleUpdateEmpDates(f.id, 'ultima_ferias', e.target.value)}
+                                className="h-8 text-xs w-[134px]"
+                              />
+                            </td>
+
                             <td className="px-3 py-2 whitespace-nowrap">
-                              {vac ? (
+                              {isScheduled && vac ? (
                                 <div>
                                   <div className="font-semibold text-foreground">
-                                    {vac.start_date ? `${formatDate(vac.start_date)} → ${formatDate(vac.end_date)}` : vac.scheduled_month || 'Programada'}
+                                    {vac.start_date
+                                      ? `${formatDate(vac.start_date)} → ${formatDate(vac.end_date)}`
+                                      : vac.scheduled_month || 'Programada'}
                                   </div>
                                   <div className="text-[10px] text-muted-foreground">{vac.days_count} dias</div>
                                 </div>
@@ -582,8 +840,9 @@ export default function Ferias() {
                                 <span className="text-muted-foreground">Não programada</span>
                               )}
                             </td>
+
                             <td className="px-3 py-2 text-right whitespace-nowrap space-x-1">
-                              {vac ? (
+                              {isScheduled && vac ? (
                                 <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => openEditVacation(vac)}>
                                   <Pencil className="w-3 h-3 mr-1" /> Editar
                                 </Button>
@@ -607,7 +866,13 @@ export default function Ferias() {
                                   <Plus className="w-3 h-3 mr-1" /> Programar
                                 </Button>
                               )}
-                              <Button size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => navigate(`/funcionario/${f.id}?tab=ferias`)}>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 text-[11px]"
+                                onClick={() => navigate(`/funcionario/${f.id}?tab=ferias`)}
+                                title="Abrir perfil de férias do colaborador"
+                              >
                                 <Eye className="w-3 h-3" />
                               </Button>
                             </td>
@@ -704,7 +969,7 @@ export default function Ferias() {
             </div>
 
             {filteredVacations.length === 0 ? (
-              <p className="text-center py-8 text-sm text-muted-foreground">Nenhum registro de férias programado.</p>
+              <p className="text-center py-8 text-sm text-muted-foreground">Nenhum registro de férias agendado ainda. Utilize "+ Programar" na primeira aba.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -752,7 +1017,7 @@ export default function Ferias() {
                               </Button>
                             )}
                             {canDelete('ferias') && (
-                              <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteVacation(v.id)}>
+                              <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => deleteVacation(v)}>
                                 <Trash2 className="w-3.5 h-3.5" />
                               </Button>
                             )}

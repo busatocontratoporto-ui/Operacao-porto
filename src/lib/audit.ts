@@ -22,6 +22,7 @@ export type AuditAction =
   | 'atestado_created'
   | 'atestado_deleted'
   | 'data_exported'
+  | 'ferias_dp_synced'
   | 'session_idle_timeout';
 
 interface AuditEntry {

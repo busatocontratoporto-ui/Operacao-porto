@@ -54,6 +54,11 @@ import autoTable from 'jspdf-autotable';
 import { getBusatoLogoBase64, drawBusatoHeader, drawBusatoFooter } from '@/lib/pdfLogo';
 import { HierarchyBadge } from '@/components/hierarchy/HierarchyBadge';
 import { calcularSituacaoFerias, formatCpf, normalizeCpf } from '@/lib/colaboradores-import';
+import {
+  decodeDpVacationMeta,
+  findSeedForEmployeeName,
+  recordToDpMeta,
+} from '@/lib/ferias-dominio-service';
 
 interface Funcionario {
   id: string;
@@ -94,6 +99,8 @@ interface VacationInfo {
   days_count: number;
   scheduled_month: string;
   remaining_days: number | null;
+  last_vacation_year1?: string | null;
+  last_vacation_year2?: string | null;
   observation: string;
 }
 
@@ -542,10 +549,22 @@ export default function FuncionarioProfile() {
     return { faltasInjust, faltasJust, abonos, extrasTotal, extrasMes, bancoHoras, saldoLiquidoBanco };
   }, [pontoRecords, currentMonthPrefix]);
 
-  // Vacation Eligibility
+  // Vacation Eligibility (integrado ao espelho DP / Domínio)
+  const dpMetaProfile = useMemo(() => {
+    const fromDb = decodeDpVacationMeta(vacationInfo?.last_vacation_year2);
+    if (fromDb) return fromDb;
+    const seed = findSeedForEmployeeName(func?.nome);
+    return seed ? recordToDpMeta(seed) : null;
+  }, [vacationInfo?.last_vacation_year2, func?.nome]);
+
+  const effectiveAdmissaoProfile = useMemo(() => {
+    if (func?.data_admissao) return func.data_admissao;
+    return findSeedForEmployeeName(func?.nome)?.dataAdmissao || null;
+  }, [func?.data_admissao, func?.nome]);
+
   const feriasElegibilidade = useMemo(
-    () => calcularSituacaoFerias(func?.data_admissao, func?.ultima_ferias),
-    [func?.data_admissao, func?.ultima_ferias]
+    () => calcularSituacaoFerias(effectiveAdmissaoProfile, func?.ultima_ferias, dpMetaProfile),
+    [effectiveAdmissaoProfile, func?.ultima_ferias, dpMetaProfile]
   );
 
   const emFeriasHoje = useMemo(() => {
@@ -783,7 +802,7 @@ export default function FuncionarioProfile() {
   function openFeriasModal() {
     if (!func) return;
     setFeriasForm({
-      data_admissao: func.data_admissao || '',
+      data_admissao: effectiveAdmissaoProfile || '',
       ultima_ferias: func.ultima_ferias || '',
       scheduled_month: vacationInfo?.scheduled_month || MONTHS[new Date().getMonth()],
       start_date: vacationInfo?.start_date || '',
@@ -822,6 +841,8 @@ export default function FuncionarioProfile() {
           end_date: feriasForm.end_date || null,
           days_count: Number(feriasForm.days_count || 30),
           remaining_days: Number(feriasForm.remaining_days || 0),
+          last_vacation_year1: vacationInfo?.last_vacation_year1 ?? '',
+          last_vacation_year2: vacationInfo?.last_vacation_year2 ?? '',
           observation: feriasForm.observation.trim(),
         },
         { onConflict: 'employee_id' }
@@ -1404,11 +1425,15 @@ export default function FuncionarioProfile() {
           </div>
           <div className="grid grid-cols-2 gap-2 mt-2">
             <div>
-              <p className="text-[10px] uppercase text-muted-foreground">Última Férias</p>
-              <p className="text-sm font-bold text-foreground">{fmtDate(func.ultima_ferias)}</p>
+              <p className="text-[10px] uppercase text-muted-foreground">
+                {func.ultima_ferias ? 'Última Férias' : 'Admissão'}
+              </p>
+              <p className="text-sm font-bold text-foreground">
+                {fmtDate(func.ultima_ferias || effectiveAdmissaoProfile)}
+              </p>
             </div>
             <div>
-              <p className="text-[10px] uppercase text-muted-foreground">Próxima / Limite</p>
+              <p className="text-[10px] uppercase text-muted-foreground">Limite p/ Gozo</p>
               <p
                 className={`text-sm font-bold ${
                   feriasElegibilidade.situacao === 'VENCIDA'
@@ -1418,7 +1443,7 @@ export default function FuncionarioProfile() {
                     : 'text-teal-600'
                 }`}
               >
-                {fmtDate(feriasElegibilidade.proximoVencimento)}
+                {fmtDate(feriasElegibilidade.limiteGozo || feriasElegibilidade.proximoVencimento)}
               </p>
             </div>
           </div>
@@ -1559,15 +1584,19 @@ export default function FuncionarioProfile() {
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-border/40">
                   <span className="text-muted-foreground text-xs">Data de Admissão</span>
-                  <span className="font-semibold text-xs">{fmtDate(func.data_admissao)}</span>
+                  <span className="font-semibold text-xs">{fmtDate(effectiveAdmissaoProfile)}</span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-border/40">
-                  <span className="text-muted-foreground text-xs">Última Férias</span>
-                  <span className="font-semibold text-xs">{fmtDate(func.ultima_ferias)}</span>
+                  <span className="text-muted-foreground text-xs">Fim Aquisitivo</span>
+                  <span className="font-semibold text-xs">
+                    {fmtDate(feriasElegibilidade.fimAquisitivo || func.ultima_ferias)}
+                  </span>
                 </div>
                 <div className="flex justify-between py-1.5">
-                  <span className="text-muted-foreground text-xs">Próxima Férias (Limite)</span>
-                  <span className="font-bold text-xs text-primary">{fmtDate(feriasElegibilidade.proximoVencimento)}</span>
+                  <span className="text-muted-foreground text-xs">Limite p/ Gozo (CLT)</span>
+                  <span className="font-bold text-xs text-primary">
+                    {fmtDate(feriasElegibilidade.limiteGozo || feriasElegibilidade.proximoVencimento)}
+                  </span>
                 </div>
               </div>
             </div>
@@ -1795,27 +1824,41 @@ export default function FuncionarioProfile() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="p-4 rounded-xl bg-muted/30 border border-border/60">
-                <p className="text-xs text-muted-foreground uppercase font-semibold">Data de Admissão</p>
-                <p className="text-xl font-bold mt-1">{fmtDate(func.data_admissao)}</p>
-                <p className="text-xs text-muted-foreground mt-1">Tempo de casa: {calcTempoDeCasa(func.data_admissao)}</p>
+                <p className="text-xs text-muted-foreground uppercase font-semibold">
+                  Data de Admissão {feriasElegibilidade.codigoDp ? `• Cód. #${feriasElegibilidade.codigoDp}` : ''}
+                </p>
+                <p className="text-xl font-bold mt-1">{fmtDate(effectiveAdmissaoProfile)}</p>
+                <p className="text-xs text-muted-foreground mt-1">Tempo de casa: {calcTempoDeCasa(effectiveAdmissaoProfile)}</p>
               </div>
 
               <div className="p-4 rounded-xl bg-muted/30 border border-border/60">
-                <p className="text-xs text-muted-foreground uppercase font-semibold">Última Data de Férias</p>
-                <p className="text-xl font-bold mt-1 text-teal-600">{fmtDate(func.ultima_ferias)}</p>
+                <p className="text-xs text-muted-foreground uppercase font-semibold">Período Aquisitivo (DP)</p>
+                <p className="text-base font-bold mt-1.5 text-teal-600">
+                  {feriasElegibilidade.inicioAquisitivo && feriasElegibilidade.fimAquisitivo
+                    ? `${fmtDate(feriasElegibilidade.inicioAquisitivo)} → ${fmtDate(feriasElegibilidade.fimAquisitivo)}`
+                    : fmtDate(func.ultima_ferias)}
+                </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {func.ultima_ferias ? 'Base do ciclo atual' : 'Usando admissão como base'}
+                  {feriasElegibilidade.feriasVencidasCount >= 1
+                    ? `1 Férias Vencida (30d)${feriasElegibilidade.feriasProporcionais ? ` + ${feriasElegibilidade.feriasProporcionais} prop.` : ''}`
+                    : feriasElegibilidade.feriasProporcionais
+                      ? `Proporcional: ${feriasElegibilidade.feriasProporcionais} (${String(feriasElegibilidade.diasDireito ?? '').replace('.', ',')}d)`
+                      : func.ultima_ferias
+                        ? `Última férias: ${fmtDate(func.ultima_ferias)}`
+                        : 'Base aquisitiva ativa'}
                 </p>
               </div>
 
               <div className="p-4 rounded-xl bg-muted/30 border border-border/60">
-                <p className="text-xs text-muted-foreground uppercase font-semibold">Próxima Férias / Vencimento</p>
-                <p className="text-xl font-bold mt-1 text-primary">{fmtDate(feriasElegibilidade.proximoVencimento)}</p>
+                <p className="text-xs text-muted-foreground uppercase font-semibold">Limite p/ Gozo (CLT)</p>
+                <p className="text-xl font-bold mt-1 text-primary">
+                  {fmtDate(feriasElegibilidade.limiteGozo || feriasElegibilidade.proximoVencimento)}
+                </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {feriasElegibilidade.diasParaVencer !== null
-                    ? feriasElegibilidade.diasParaVencer < 0
-                      ? `Vencida há ${Math.abs(feriasElegibilidade.diasParaVencer)} dias`
-                      : `Faltam ${feriasElegibilidade.diasParaVencer} dias`
+                  {feriasElegibilidade.diasParaLimiteGozo !== null
+                    ? feriasElegibilidade.diasParaLimiteGozo < 0
+                      ? `Limite expirado há ${Math.abs(feriasElegibilidade.diasParaLimiteGozo)} dias`
+                      : `Faltam ${feriasElegibilidade.diasParaLimiteGozo} dias p/ o limite`
                     : 'Informe admissão ou última férias'}
                 </p>
               </div>
@@ -1825,14 +1868,14 @@ export default function FuncionarioProfile() {
                 <div className="mt-2">
                   {feriasElegibilidade.situacao === 'VENCIDA' && (
                     <Badge variant="destructive" className="text-xs px-3 py-1">
-                      FÉRIAS VENCIDA
+                      RISCO DOBRA (LIMITE ≤ 60D)
                     </Badge>
                   )}
                   {feriasElegibilidade.situacao === 'VENCENDO' && (
-                    <Badge className="bg-amber-500 text-white text-xs px-3 py-1">VENCENDO (≤ 60 DIAS)</Badge>
+                    <Badge className="bg-amber-500 text-white text-xs px-3 py-1">1 FÉRIAS VENCIDA (AGENDAR)</Badge>
                   )}
                   {feriasElegibilidade.situacao === 'EM_DIA' && (
-                    <Badge className="bg-emerald-600 text-white text-xs px-3 py-1">PERÍODO EM DIA</Badge>
+                    <Badge className="bg-emerald-600 text-white text-xs px-3 py-1">EM PERÍODO AQUISITIVO</Badge>
                   )}
                   {feriasElegibilidade.situacao === 'SEM_DATA' && (
                     <Badge variant="outline" className="text-xs px-3 py-1">
@@ -1848,7 +1891,7 @@ export default function FuncionarioProfile() {
               <h4 className="font-bold text-sm text-teal-700 dark:text-teal-400 flex items-center gap-2">
                 <Sun className="w-4 h-4" /> Programação de Férias Registrada
               </h4>
-              {vacationInfo ? (
+              {vacationInfo && (vacationInfo.start_date || vacationInfo.scheduled_month) ? (
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 text-sm">
                   <div>
                     <span className="text-xs text-muted-foreground block">Mês Programado</span>
