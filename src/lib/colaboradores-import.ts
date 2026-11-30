@@ -321,6 +321,9 @@ export interface FeriasElegibilidade {
   codigoDp: number | null;
   diasParaVencer: number | null;
   diasParaLimiteGozo: number | null;
+  programadaNoPrazo: boolean;
+  programadaAtrasada: boolean;
+  diasParaInicioGozo: number | null;
   situacao: FeriasSituacao;
 }
 
@@ -360,11 +363,23 @@ function buildCycleFromDate(anchor: Date, yearOffset: number): { inicio: Date; f
 export function calcularSituacaoFerias(
   dataAdmissao?: string | null,
   ultimaFerias?: string | null,
-  dpMeta?: DpVacationMeta | null
+  dpMeta?: DpVacationMeta | null,
+  scheduled?: { startDate?: string | null; endDate?: string | null } | null
 ): FeriasElegibilidade {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const todayIso = toIsoLocal(today);
+
+  const schedStart = scheduled?.startDate || null;
+  const diasParaInicioGozo = schedStart
+    ? Math.round((new Date(`${schedStart}T00:00:00`).getTime() - today.getTime()) / 86400000)
+    : null;
+
+  const evalScheduledFlags = (limIso: string | null) => {
+    const programadaNoPrazo = Boolean(schedStart && limIso && schedStart <= limIso);
+    const programadaAtrasada = Boolean(schedStart && limIso && schedStart > limIso);
+    return { programadaNoPrazo, programadaAtrasada };
+  };
 
   // 1. Caso possua dados oficiais do Relatório DP (Domínio Sistemas)
   if (dpMeta && dpMeta.inicioAquisitivo && dpMeta.fimAquisitivo && dpMeta.limiteGozo) {
@@ -380,11 +395,30 @@ export function calcularSituacaoFerias(
       const diasParaFimAq = Math.round((fimAqDate.getTime() - today.getTime()) / 86400000);
 
       const temPeriodoVencido = dpMeta.feriasVencidas >= 1 || dpMeta.fimAquisitivo <= todayIso;
+      const { programadaNoPrazo, programadaAtrasada } = evalScheduledFlags(dpMeta.limiteGozo);
+
+      // Recalcula avos dinâmicos quando a data atual já passou da data-base do PDF
+      let feriasProporcionais = dpMeta.feriasProporcionais;
+      let diasDireito = dpMeta.diasDireito;
+      if (dpMeta.dataBaseRelatorio && todayIso > dpMeta.dataBaseRelatorio && dpMeta.diasAfastamento === 0 && dpMeta.diasFaltas === 0) {
+        const propStart = temPeriodoVencido
+          ? new Date(fimAqDate.getFullYear(), fimAqDate.getMonth(), fimAqDate.getDate() + 1)
+          : new Date(`${dpMeta.inicioAquisitivo}T00:00:00`);
+        const avosAtual = calcAvosProporcionais(propStart, today);
+        feriasProporcionais = `${String(avosAtual).padStart(2, '0')}/12`;
+        if (!temPeriodoVencido) {
+          diasDireito = avosAtual * 2.5;
+        }
+      }
 
       let situacao: FeriasSituacao = 'EM_DIA';
       if (temPeriodoVencido) {
-        // <= 60 dias para o Limite p/ Gozo (ou já estourado) = Crítico / Risco de Dobra CLT
-        situacao = diasParaLimite <= 60 ? 'VENCIDA' : 'VENCENDO';
+        if (programadaNoPrazo) {
+          situacao = 'VENCENDO';
+        } else {
+          // <= 60 dias para o Limite p/ Gozo sem férias programadas no prazo = Crítico / Risco de Dobra CLT
+          situacao = diasParaLimite <= 60 ? 'VENCIDA' : 'VENCENDO';
+        }
       }
 
       return {
@@ -395,13 +429,16 @@ export function calcularSituacaoFerias(
         inicioAquisitivo: dpMeta.inicioAquisitivo,
         fimAquisitivo: dpMeta.fimAquisitivo,
         feriasVencidasCount: temPeriodoVencido ? Math.max(1, dpMeta.feriasVencidas) : 0,
-        feriasProporcionais: dpMeta.feriasProporcionais,
-        diasDireito: dpMeta.diasDireito,
+        feriasProporcionais,
+        diasDireito,
         diasAfastamento: dpMeta.diasAfastamento || 0,
         diasFaltas: dpMeta.diasFaltas || 0,
         codigoDp: dpMeta.codigo || null,
         diasParaVencer: temPeriodoVencido ? diasParaLimite : diasParaFimAq,
         diasParaLimiteGozo: diasParaLimite,
+        programadaNoPrazo,
+        programadaAtrasada,
+        diasParaInicioGozo,
         situacao,
       };
     }
@@ -412,6 +449,12 @@ export function calcularSituacaoFerias(
       const diasParaLimite2 = Math.round((limDate2.getTime() - today.getTime()) / 86400000);
       const diasParaFimAq2 = Math.round((fimAqDate2.getTime() - today.getTime()) / 86400000);
       const temPeriodoVencido2 = dpMeta.fimAquisitivo2 <= todayIso;
+      const { programadaNoPrazo, programadaAtrasada } = evalScheduledFlags(dpMeta.limiteGozo2);
+
+      const propStart2 = temPeriodoVencido2
+        ? new Date(fimAqDate2.getFullYear(), fimAqDate2.getMonth(), fimAqDate2.getDate() + 1)
+        : new Date(`${dpMeta.inicioAquisitivo2}T00:00:00`);
+      const avos2 = calcAvosProporcionais(propStart2, today);
 
       return {
         dataBase: dpMeta.inicioAquisitivo2,
@@ -421,15 +464,18 @@ export function calcularSituacaoFerias(
         inicioAquisitivo: dpMeta.inicioAquisitivo2,
         fimAquisitivo: dpMeta.fimAquisitivo2,
         feriasVencidasCount: temPeriodoVencido2 ? 1 : 0,
-        feriasProporcionais: dpMeta.feriasProporcionais,
-        diasDireito: dpMeta.diasDireito2 ?? 30,
+        feriasProporcionais: `${String(avos2).padStart(2, '0')}/12`,
+        diasDireito: temPeriodoVencido2 ? 30 : avos2 * 2.5,
         diasAfastamento: dpMeta.diasAfastamento || 0,
         diasFaltas: dpMeta.diasFaltas || 0,
         codigoDp: dpMeta.codigo || null,
         diasParaVencer: temPeriodoVencido2 ? diasParaLimite2 : diasParaFimAq2,
         diasParaLimiteGozo: diasParaLimite2,
+        programadaNoPrazo,
+        programadaAtrasada,
+        diasParaInicioGozo,
         situacao: temPeriodoVencido2
-          ? diasParaLimite2 <= 60
+          ? !programadaNoPrazo && diasParaLimite2 <= 60
             ? 'VENCIDA'
             : 'VENCENDO'
           : 'EM_DIA',
@@ -456,6 +502,9 @@ export function calcularSituacaoFerias(
       codigoDp: null,
       diasParaVencer: null,
       diasParaLimiteGozo: null,
+      programadaNoPrazo: false,
+      programadaAtrasada: false,
+      diasParaInicioGozo,
       situacao: 'SEM_DATA',
     };
   }
@@ -477,6 +526,9 @@ export function calcularSituacaoFerias(
       codigoDp: null,
       diasParaVencer: null,
       diasParaLimiteGozo: null,
+      programadaNoPrazo: false,
+      programadaAtrasada: false,
+      diasParaInicioGozo,
       situacao: 'SEM_DATA',
     };
   }
@@ -509,6 +561,7 @@ export function calcularSituacaoFerias(
   const diasParaFimAq = Math.round((fimAq.getTime() - today.getTime()) / 86400000);
   const diasParaLimite = Math.round((limConcessivo.getTime() - today.getTime()) / 86400000);
   const concluiuAquisitivo = fimAqIso <= todayIso;
+  const { programadaNoPrazo, programadaAtrasada } = evalScheduledFlags(limIso);
 
   // Calcula quantos períodos aquisitivos já completaram até hoje e avos proporcionais do ciclo em curso
   let feriasVencidasCount = 0;
@@ -531,7 +584,11 @@ export function calcularSituacaoFerias(
 
   let situacao: FeriasSituacao = 'EM_DIA';
   if (concluiuAquisitivo) {
-    situacao = diasParaLimite <= 60 ? 'VENCIDA' : 'VENCENDO';
+    if (programadaNoPrazo) {
+      situacao = 'VENCENDO';
+    } else {
+      situacao = diasParaLimite <= 60 ? 'VENCIDA' : 'VENCENDO';
+    }
   }
 
   return {
@@ -549,6 +606,9 @@ export function calcularSituacaoFerias(
     codigoDp: null,
     diasParaVencer: concluiuAquisitivo ? diasParaLimite : diasParaFimAq,
     diasParaLimiteGozo: diasParaLimite,
+    programadaNoPrazo,
+    programadaAtrasada,
+    diasParaInicioGozo,
     situacao,
   };
 }

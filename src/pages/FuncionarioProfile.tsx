@@ -563,8 +563,12 @@ export default function FuncionarioProfile() {
   }, [func?.data_admissao, func?.nome]);
 
   const feriasElegibilidade = useMemo(
-    () => calcularSituacaoFerias(effectiveAdmissaoProfile, func?.ultima_ferias, dpMetaProfile),
-    [effectiveAdmissaoProfile, func?.ultima_ferias, dpMetaProfile]
+    () =>
+      calcularSituacaoFerias(effectiveAdmissaoProfile, func?.ultima_ferias, dpMetaProfile, {
+        startDate: vacationInfo?.start_date,
+        endDate: vacationInfo?.end_date,
+      }),
+    [effectiveAdmissaoProfile, func?.ultima_ferias, dpMetaProfile, vacationInfo?.start_date, vacationInfo?.end_date]
   );
 
   const emFeriasHoje = useMemo(() => {
@@ -801,17 +805,27 @@ export default function FuncionarioProfile() {
 
   function openFeriasModal() {
     if (!func) return;
+    const daysCount = vacationInfo?.days_count ?? 30;
     setFeriasForm({
       data_admissao: effectiveAdmissaoProfile || '',
       ultima_ferias: func.ultima_ferias || '',
       scheduled_month: vacationInfo?.scheduled_month || MONTHS[new Date().getMonth()],
       start_date: vacationInfo?.start_date || '',
       end_date: vacationInfo?.end_date || '',
-      days_count: vacationInfo?.days_count ?? 30,
-      remaining_days: vacationInfo?.remaining_days ?? 0,
+      days_count: daysCount,
+      remaining_days: Math.max(0, 30 - daysCount),
       observation: vacationInfo?.observation || '',
     });
     setFeriasDialogOpen(true);
+  }
+
+  function calcAutoEndDate(startStr: string, days: number): string {
+    if (!startStr) return '';
+    const dCount = Math.max(1, Math.min(30, Number(days) || 30));
+    const dt = new Date(`${startStr}T00:00:00`);
+    if (isNaN(dt.getTime())) return '';
+    dt.setDate(dt.getDate() + dCount - 1);
+    return dt.toISOString().slice(0, 10);
   }
 
   async function handleSaveFerias() {
@@ -833,14 +847,15 @@ export default function FuncionarioProfile() {
     }
 
     if (feriasForm.scheduled_month || feriasForm.start_date) {
+      const daysNum = Math.max(1, Math.min(30, Number(feriasForm.days_count || 30)));
       const { error: vacErr } = await supabase.from('vacation_control').upsert(
         {
           employee_id: func.id,
           scheduled_month: feriasForm.scheduled_month || '',
           start_date: feriasForm.start_date || null,
           end_date: feriasForm.end_date || null,
-          days_count: Number(feriasForm.days_count || 30),
-          remaining_days: Number(feriasForm.remaining_days || 0),
+          days_count: daysNum,
+          remaining_days: Math.max(0, 30 - daysNum),
           last_vacation_year1: vacationInfo?.last_vacation_year1 ?? '',
           last_vacation_year2: vacationInfo?.last_vacation_year2 ?? '',
           observation: feriasForm.observation.trim(),
@@ -1436,7 +1451,9 @@ export default function FuncionarioProfile() {
               <p className="text-[10px] uppercase text-muted-foreground">Limite p/ Gozo</p>
               <p
                 className={`text-sm font-bold ${
-                  feriasElegibilidade.situacao === 'VENCIDA'
+                  feriasElegibilidade.programadaNoPrazo
+                    ? 'text-teal-600'
+                    : feriasElegibilidade.situacao === 'VENCIDA'
                     ? 'text-destructive'
                     : feriasElegibilidade.situacao === 'VENCENDO'
                     ? 'text-amber-600'
@@ -1840,7 +1857,7 @@ export default function FuncionarioProfile() {
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
                   {feriasElegibilidade.feriasVencidasCount >= 1
-                    ? `1 Férias Vencida (30d)${feriasElegibilidade.feriasProporcionais ? ` + ${feriasElegibilidade.feriasProporcionais} prop.` : ''}`
+                    ? `${feriasElegibilidade.feriasVencidasCount} Férias Vencida (${feriasElegibilidade.feriasVencidasCount * 30}d)${feriasElegibilidade.feriasProporcionais ? ` • Próx.: ${feriasElegibilidade.feriasProporcionais}` : ''}`
                     : feriasElegibilidade.feriasProporcionais
                       ? `Proporcional: ${feriasElegibilidade.feriasProporcionais} (${String(feriasElegibilidade.diasDireito ?? '').replace('.', ',')}d)`
                       : func.ultima_ferias
@@ -1855,29 +1872,43 @@ export default function FuncionarioProfile() {
                   {fmtDate(feriasElegibilidade.limiteGozo || feriasElegibilidade.proximoVencimento)}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {feriasElegibilidade.diasParaLimiteGozo !== null
-                    ? feriasElegibilidade.diasParaLimiteGozo < 0
-                      ? `Limite expirado há ${Math.abs(feriasElegibilidade.diasParaLimiteGozo)} dias`
-                      : `Faltam ${feriasElegibilidade.diasParaLimiteGozo} dias p/ o limite`
-                    : 'Informe admissão ou última férias'}
+                  {feriasElegibilidade.programadaNoPrazo && vacationInfo?.start_date
+                    ? `Prazo atendido (saída em ${fmtDate(vacationInfo.start_date)})`
+                    : feriasElegibilidade.diasParaLimiteGozo !== null
+                      ? feriasElegibilidade.diasParaLimiteGozo < 0
+                        ? `Limite expirado há ${Math.abs(feriasElegibilidade.diasParaLimiteGozo)} dias`
+                        : `Faltam ${feriasElegibilidade.diasParaLimiteGozo} dias p/ o limite`
+                      : 'Informe admissão ou última férias'}
                 </p>
               </div>
 
               <div className="p-4 rounded-xl bg-muted/30 border border-border/60">
                 <p className="text-xs text-muted-foreground uppercase font-semibold">Status do Período</p>
                 <div className="mt-2">
-                  {feriasElegibilidade.situacao === 'VENCIDA' && (
+                  {emFeriasHoje ? (
+                    <Badge className="bg-teal-600 text-white text-xs px-3 py-1">EM FÉRIAS HOJE</Badge>
+                  ) : feriasElegibilidade.programadaNoPrazo ? (
+                    <div>
+                      <Badge className="bg-emerald-600 text-white text-xs px-3 py-1">PROGRAMADA NO PRAZO</Badge>
+                      {feriasElegibilidade.diasParaInicioGozo !== null && feriasElegibilidade.diasParaInicioGozo > 0 && (
+                        <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium mt-1">
+                          Saída em {feriasElegibilidade.diasParaInicioGozo} dia(s)
+                        </p>
+                      )}
+                    </div>
+                  ) : feriasElegibilidade.programadaAtrasada ? (
+                    <Badge variant="destructive" className="text-xs px-3 py-1">
+                      SAÍDA APÓS LIMITE CLT
+                    </Badge>
+                  ) : feriasElegibilidade.situacao === 'VENCIDA' ? (
                     <Badge variant="destructive" className="text-xs px-3 py-1">
                       RISCO DOBRA (LIMITE ≤ 60D)
                     </Badge>
-                  )}
-                  {feriasElegibilidade.situacao === 'VENCENDO' && (
+                  ) : feriasElegibilidade.situacao === 'VENCENDO' ? (
                     <Badge className="bg-amber-500 text-white text-xs px-3 py-1">1 FÉRIAS VENCIDA (AGENDAR)</Badge>
-                  )}
-                  {feriasElegibilidade.situacao === 'EM_DIA' && (
+                  ) : feriasElegibilidade.situacao === 'EM_DIA' ? (
                     <Badge className="bg-emerald-600 text-white text-xs px-3 py-1">EM PERÍODO AQUISITIVO</Badge>
-                  )}
-                  {feriasElegibilidade.situacao === 'SEM_DATA' && (
+                  ) : (
                     <Badge variant="outline" className="text-xs px-3 py-1">
                       SEM DATA BASE
                     </Badge>
@@ -1908,7 +1939,7 @@ export default function FuncionarioProfile() {
                   <div>
                     <span className="text-xs text-muted-foreground block">Dias Programados / Saldo</span>
                     <strong>
-                      {vacationInfo.days_count} dias (Saldo: {vacationInfo.remaining_days ?? 0}d)
+                      {vacationInfo.days_count} dias (Saldo após gozo: {Math.max(0, 30 - (vacationInfo.days_count || 30))}d)
                     </strong>
                   </div>
                   <div>
@@ -2418,7 +2449,15 @@ export default function FuncionarioProfile() {
                   min={1}
                   max={30}
                   value={feriasForm.days_count}
-                  onChange={(e) => setFeriasForm({ ...feriasForm, days_count: Number(e.target.value) })}
+                  onChange={(e) => {
+                    const days = Math.max(1, Math.min(30, Number(e.target.value) || 30));
+                    setFeriasForm((prev) => ({
+                      ...prev,
+                      days_count: days,
+                      remaining_days: Math.max(0, 30 - days),
+                      end_date: prev.start_date ? calcAutoEndDate(prev.start_date, days) : prev.end_date,
+                    }));
+                  }}
                 />
               </div>
               <div className="space-y-1">
@@ -2426,7 +2465,16 @@ export default function FuncionarioProfile() {
                 <Input
                   type="date"
                   value={feriasForm.start_date}
-                  onChange={(e) => setFeriasForm({ ...feriasForm, start_date: e.target.value })}
+                  onChange={(e) => {
+                    const st = e.target.value;
+                    const monthFromStart = st ? MONTHS[new Date(`${st}T00:00:00`).getMonth()] : undefined;
+                    setFeriasForm((prev) => ({
+                      ...prev,
+                      start_date: st,
+                      scheduled_month: monthFromStart || prev.scheduled_month,
+                      end_date: st ? calcAutoEndDate(st, prev.days_count) : prev.end_date,
+                    }));
+                  }}
                 />
               </div>
               <div className="space-y-1">

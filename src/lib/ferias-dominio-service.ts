@@ -556,7 +556,7 @@ export async function syncDominioFeriasToSupabase(
           scheduled_month: scheduledMonth,
           start_date: startDate,
           end_date: endDate,
-          remaining_days: prev?.remaining_days ?? rec.diasRestantes ?? 30,
+          remaining_days: startDate ? Math.max(0, 30 - daysCount) : (rec.diasRestantes ?? 30),
           observation: prev?.observation || '',
           last_vacation_year1: `${rec.inicioAquisitivo}..${rec.fimAquisitivo}`,
           last_vacation_year2: encodeDpVacationMeta(meta),

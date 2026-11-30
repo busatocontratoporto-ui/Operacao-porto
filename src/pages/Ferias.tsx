@@ -283,7 +283,10 @@ export default function Ferias() {
         f.ultima_ferias ||
         (vac?.end_date && vac.end_date <= todayIso ? vac.end_date : null);
 
-      const sit = calcularSituacaoFerias(effectiveAdmissao, effectiveUltima, dpMeta);
+      const sit = calcularSituacaoFerias(effectiveAdmissao, effectiveUltima, dpMeta, {
+        startDate: vac?.start_date,
+        endDate: vac?.end_date,
+      });
       const isScheduled = hasScheduledVacation(vac);
       return { func: f, vac, dpMeta, effectiveAdmissao, effectiveUltima, sit, isScheduled };
     });
@@ -447,20 +450,18 @@ export default function Ferias() {
       return;
     }
     const existingVac = vacations.find((v) => v.employee_id === vacForm.employee_id);
+    const daysCountNum = Math.max(1, Math.min(30, parseInt(vacForm.days_count) || 30));
     const { error } = await supabase.from('vacation_control').upsert(
       {
         employee_id: vacForm.employee_id,
-        days_count: parseInt(vacForm.days_count) || 30,
+        days_count: daysCountNum,
         scheduled_month: vacForm.scheduled_month,
         start_date: vacForm.start_date || null,
         end_date: vacForm.end_date || null,
         observation: vacForm.observation,
         last_vacation_year1: existingVac?.last_vacation_year1 ?? '',
         last_vacation_year2: existingVac?.last_vacation_year2 ?? '',
-        remaining_days:
-          vacForm.start_date && vacForm.end_date
-            ? Math.ceil((new Date(vacForm.end_date).getTime() - new Date().getTime()) / 86400000)
-            : existingVac?.remaining_days ?? 30,
+        remaining_days: Math.max(0, 30 - daysCountNum),
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'employee_id' }
@@ -493,18 +494,16 @@ export default function Ferias() {
 
   async function handleEditVacation() {
     if (!editVacForm.id) return;
+    const daysCountNum = Math.max(1, Math.min(30, parseInt(editVacForm.days_count) || 30));
     const { error } = await supabase
       .from('vacation_control')
       .update({
-        days_count: parseInt(editVacForm.days_count) || 30,
+        days_count: daysCountNum,
         scheduled_month: editVacForm.scheduled_month,
         start_date: editVacForm.start_date || null,
         end_date: editVacForm.end_date || null,
         observation: editVacForm.observation,
-        remaining_days:
-          editVacForm.start_date && editVacForm.end_date
-            ? Math.ceil((new Date(editVacForm.end_date).getTime() - new Date().getTime()) / 86400000)
-            : null,
+        remaining_days: Math.max(0, 30 - daysCountNum),
         updated_at: new Date().toISOString(),
       })
       .eq('id', editVacForm.id);
@@ -1024,7 +1023,7 @@ export default function Ferias() {
                                   <div className="text-[10px] text-muted-foreground mt-0.5 flex items-center gap-1.5">
                                     {sit.feriasVencidasCount >= 1 ? (
                                       <span className="font-semibold text-amber-700 dark:text-amber-400">
-                                        1 Venc. (30d)
+                                        {sit.feriasVencidasCount} Venc. ({sit.feriasVencidasCount * 30}d)
                                       </span>
                                     ) : (
                                       <span className="text-emerald-700 dark:text-emerald-400 font-medium">
@@ -1032,7 +1031,7 @@ export default function Ferias() {
                                       </span>
                                     )}
                                     {sit.feriasProporcionais && (
-                                      <span>• Prop: {sit.feriasProporcionais}</span>
+                                      <span>• Próx.: {sit.feriasProporcionais}</span>
                                     )}
                                     {sit.diasDireito !== null && sit.feriasVencidasCount === 0 && (
                                       <span>({String(sit.diasDireito).replace('.', ',')}d)</span>
@@ -1045,7 +1044,16 @@ export default function Ferias() {
                             </td>
 
                             <td className="px-3 py-2 whitespace-nowrap">
-                              {sit.situacao === 'VENCIDA' ? (
+                              {sit.programadaNoPrazo && isScheduled && vac?.start_date ? (
+                                <div>
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-teal-500/15 text-teal-700 dark:text-teal-400">
+                                    ✅ Programada ({formatDate(vac.start_date)})
+                                  </span>
+                                  <div className="text-[10px] text-muted-foreground mt-0.5">
+                                    Limite: {formatDate(sit.limiteGozo || sit.proximoVencimento)}
+                                  </div>
+                                </div>
+                              ) : sit.situacao === 'VENCIDA' ? (
                                 <div>
                                   <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-destructive/15 text-destructive">
                                     {(sit.diasParaLimiteGozo ?? 0) < 0
