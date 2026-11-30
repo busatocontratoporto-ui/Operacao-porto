@@ -34,6 +34,7 @@ MEMORIA DE CALCULO - NOVEMBRO.xlsx
 RELEQUIP_2026 novo.xlsx
 *.pptx
 *.pdf
+*.docx
 scratch/
 apply_migrations.cjs
 check_project.cjs

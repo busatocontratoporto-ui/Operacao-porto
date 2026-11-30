@@ -3,8 +3,14 @@ import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import {
   Palmtree, Plus, Trash2, Pencil, Upload, Download, Search,
-  Sun, CheckCircle2, Calendar, Eye, RefreshCw, Loader2, FileText
+  Sun, CheckCircle2, Calendar, Eye, RefreshCw, Loader2, FileText, Megaphone, Copy, Image as ImageIcon
 } from 'lucide-react';
+import {
+  renderAgendaFeriasPageCanvas,
+  downloadAgendaFeriasPdf,
+  downloadAgendaFeriasPng,
+  type AgendaFeriasPostItem,
+} from '@/lib/agenda-ferias-postagem';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -91,6 +97,17 @@ export default function Ferias() {
 
   const [vacDialogOpen, setVacDialogOpen] = useState(false);
   const [editVacDialogOpen, setEditVacDialogOpen] = useState(false);
+  const [bulletinDialogOpen, setBulletinDialogOpen] = useState(false);
+  const [bulletinMonth, setBulletinMonth] = useState<string>(() => {
+    const nextIdx = (new Date().getMonth() + 1) % 12;
+    return MESES[nextIdx];
+  });
+  const [bulletinYear, setBulletinYear] = useState<string>(() => {
+    const now = new Date();
+    return String(now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear());
+  });
+  const [customPostItems, setCustomPostItems] = useState<AgendaFeriasPostItem[]>([]);
+  const [previewDataUrl, setPreviewDataUrl] = useState<string>('');
   const feriasFileRef = useRef<HTMLInputElement>(null);
   const didCheckAutoSyncRef = useRef(false);
 
@@ -517,6 +534,110 @@ export default function Ferias() {
     await writeExcelFile(rows, 'Gestao_Ferias_DP', `Controle_Ferias_Porto_${todayIso}.xlsx`);
   }
 
+  const bulletinRows = useMemo(() => {
+    const mIndex = MESES.findIndex((m) => m.toLowerCase() === bulletinMonth.toLowerCase());
+    const yr = parseInt(bulletinYear, 10) || new Date().getFullYear();
+    const monthStart = mIndex >= 0 ? `${yr}-${String(mIndex + 1).padStart(2, '0')}-01` : '';
+    const lastDay = mIndex >= 0 ? new Date(yr, mIndex + 1, 0).getDate() : 31;
+    const monthEnd = mIndex >= 0 ? `${yr}-${String(mIndex + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}` : '';
+
+    return scheduledVacationsOnly
+      .filter((v) => {
+        if (v.start_date && monthStart && monthEnd) {
+          const end = v.end_date || v.start_date;
+          // Inclui quem inicia no mês ou está em gozo durante o mês
+          return v.start_date <= monthEnd && end >= monthStart;
+        }
+        return (v.scheduled_month || '').toLowerCase() === bulletinMonth.toLowerCase();
+      })
+      .sort((a, b) => (a.start_date || '9999').localeCompare(b.start_date || '9999'))
+      .map((v) => {
+        let retornoIso: string | null = null;
+        if (v.end_date) {
+          const dt = new Date(v.end_date + 'T00:00:00');
+          dt.setDate(dt.getDate() + 1);
+          retornoIso = dt.toISOString().slice(0, 10);
+        }
+        return { ...v, retornoIso };
+      });
+  }, [scheduledVacationsOnly, bulletinMonth, bulletinYear]);
+
+  // Sincroniza itens editáveis do cartaz sempre que mudar o mês/ano ou abrir o modal
+  useEffect(() => {
+    if (!bulletinDialogOpen) return;
+    const autoItems: AgendaFeriasPostItem[] = bulletinRows.map((v) => ({
+      id: v.id,
+      nome: (v.employee_name || 'COLABORADOR').toUpperCase(),
+      periodo: v.start_date && v.end_date
+        ? `${formatDate(v.start_date)} a ${formatDate(v.end_date)}`
+        : v.start_date
+          ? `${formatDate(v.start_date)}`
+          : `${v.scheduled_month || bulletinMonth}/${bulletinYear}`,
+    }));
+    setCustomPostItems(autoItems);
+  }, [bulletinDialogOpen, bulletinRows, bulletinMonth, bulletinYear]);
+
+  // Atualiza miniatura em tempo real usando exatamente o modelo oficial "AGENDA DE FÉRIAS"
+  useEffect(() => {
+    if (!bulletinDialogOpen) return;
+    let cancelled = false;
+    renderAgendaFeriasPageCanvas(customPostItems.slice(0, 12))
+      .then((canvas) => {
+        if (!cancelled) setPreviewDataUrl(canvas.toDataURL('image/png'));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [bulletinDialogOpen, customPostItems]);
+
+  async function handleGenerateBulletinPdf() {
+    try {
+      await downloadAgendaFeriasPdf(
+        customPostItems,
+        `Agenda_de_Ferias_${bulletinMonth}_${bulletinYear}`
+      );
+      toast.success(`PDF "Agenda de Férias" (${bulletinMonth}/${bulletinYear}) gerado com sucesso!`);
+    } catch {
+      toast.error('Erro ao gerar o PDF da Agenda de Férias.');
+    }
+  }
+
+  async function handleGenerateBulletinPng() {
+    try {
+      await downloadAgendaFeriasPng(
+        customPostItems,
+        `Agenda_de_Ferias_${bulletinMonth}_${bulletinYear}`
+      );
+      toast.success(`Imagem PNG para Postagem (${bulletinMonth}/${bulletinYear}) baixada com sucesso!`);
+    } catch {
+      toast.error('Erro ao gerar a imagem de postagem.');
+    }
+  }
+
+  async function handleCopyBulletinWhatsApp() {
+    const lines = [
+      `🌴 *AGENDA DE FÉRIAS — ${bulletinMonth.toUpperCase()}/${bulletinYear}*`,
+      `*Busato Transportes e Locações • Operação Porto*`,
+      ``,
+    ];
+
+    if (customPostItems.length === 0) {
+      lines.push(`👤 *[NOME DO COLABORADOR]* — [DD/MM/AAAA a DD/MM/AAAA]`);
+    } else {
+      for (const item of customPostItems) {
+        lines.push(`👤 *${item.nome}*`);
+        lines.push(`📅 ${item.periodo}`);
+        lines.push(``);
+      }
+    }
+
+    lines.push(`*Boas Férias!* 👏🚛`);
+
+    await navigator.clipboard.writeText(lines.join('\n'));
+    toast.success('Texto da Agenda de Férias copiado para o WhatsApp!');
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -531,6 +652,15 @@ export default function Ferias() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setBulletinDialogOpen(true)}
+            className="border-primary/40 text-primary hover:bg-primary/10"
+          >
+            <Megaphone className="w-3.5 h-3.5 mr-1.5" /> Informativo do Mês
+          </Button>
+
           <Button variant="outline" size="sm" onClick={handleExportExcel}>
             <Download className="w-3.5 h-3.5 mr-1.5" /> Exportar Excel
           </Button>
@@ -1140,6 +1270,155 @@ export default function Ferias() {
               <FastTextarea value={editVacForm.observation} onValueChange={(v) => setEditVacForm((p) => ({ ...p, observation: v }))} rows={2} />
             </div>
             <Button className="w-full" onClick={handleEditVacation}>Salvar Alterações</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog: Agenda de Férias (Modelo Oficial de Postagem Busato) */}
+      <Dialog open={bulletinDialogOpen} onOpenChange={setBulletinDialogOpen}>
+        <DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Megaphone className="w-5 h-5 text-primary" /> Agenda de Férias — Modelo Oficial de Postagem
+            </DialogTitle>
+            <DialogDescription>
+              Gera automaticamente o cartaz oficial <strong>"AGENDA DE FÉRIAS"</strong> da Busato (em PDF A4 para mural ou Imagem PNG pronta para postar no WhatsApp) com os colaboradores programados no mês.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2">
+            {/* Coluna Esquerda: Seleção do mês e edição rápida da lista */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Mês de Referência</Label>
+                  <Select value={bulletinMonth} onValueChange={setBulletinMonth}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {MESES.map((m) => (
+                        <SelectItem key={m} value={m}>{m}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Ano</Label>
+                  <Input
+                    type="number"
+                    value={bulletinYear}
+                    onChange={(e) => setBulletinYear(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-border bg-muted/30 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    Funcionários no Informativo ({customPostItems.length})
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-xs"
+                    onClick={() =>
+                      setCustomPostItems((prev) => [
+                        ...prev,
+                        {
+                          id: `manual-${Date.now()}`,
+                          nome: 'NOME DO FUNCIONÁRIO',
+                          periodo: `01/${String(MESES.indexOf(bulletinMonth) + 1).padStart(2, '0')}/${bulletinYear} a 30/${String(MESES.indexOf(bulletinMonth) + 1).padStart(2, '0')}/${bulletinYear}`,
+                        },
+                      ])
+                    }
+                  >
+                    <Plus className="w-3 h-3 mr-1" /> Adicionar Linha
+                  </Button>
+                </div>
+
+                {customPostItems.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4 text-center">
+                    Nenhum colaborador programado para {bulletinMonth}/{bulletinYear}. Agende férias na tela principal ou clique em <strong>"+ Adicionar Linha"</strong> para preencher manualmente.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-[290px] overflow-y-auto pr-1">
+                    {customPostItems.map((item, idx) => (
+                      <div key={item.id} className="grid grid-cols-12 gap-2 items-center bg-background p-2 rounded-lg border border-border/60">
+                        <div className="col-span-6">
+                          <Input
+                            value={item.nome}
+                            onChange={(e) => {
+                              const val = e.target.value.toUpperCase();
+                              setCustomPostItems((prev) =>
+                                prev.map((it, i) => (i === idx ? { ...it, nome: val } : it))
+                              );
+                            }}
+                            placeholder="FUNCIONÁRIO"
+                            className="h-8 text-xs font-semibold"
+                          />
+                        </div>
+                        <div className="col-span-5">
+                          <Input
+                            value={item.periodo}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setCustomPostItems((prev) =>
+                                prev.map((it, i) => (i === idx ? { ...it, periodo: val } : it))
+                              );
+                            }}
+                            placeholder="03/11/2026 a 02/12/2026"
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                        <div className="col-span-1 flex justify-end">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-destructive"
+                            onClick={() =>
+                              setCustomPostItems((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <Button onClick={handleGenerateBulletinPng} className="w-full">
+                  <ImageIcon className="w-4 h-4 mr-1.5" /> Baixar Imagem (PNG)
+                </Button>
+                <Button variant="secondary" onClick={handleGenerateBulletinPdf} className="w-full font-semibold">
+                  <Download className="w-4 h-4 mr-1.5" /> Baixar PDF (Mural A4)
+                </Button>
+                <Button variant="outline" onClick={handleCopyBulletinWhatsApp} className="w-full">
+                  <Copy className="w-4 h-4 mr-1.5" /> Copiar Texto
+                </Button>
+              </div>
+            </div>
+
+            {/* Coluna Direita: Pré-visualização fiel ao Modelo de Postagem.docx */}
+            <div className="lg:col-span-5 flex flex-col items-center justify-center bg-muted/40 rounded-xl p-3 border border-border">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
+                Pré-visualização Oficial (Modelo Busato)
+              </p>
+              {previewDataUrl ? (
+                <img
+                  src={previewDataUrl}
+                  alt="Prévia Agenda de Férias"
+                  className="w-full max-w-[290px] rounded-lg shadow-md border border-border bg-white"
+                />
+              ) : (
+                <div className="h-[380px] flex items-center justify-center text-xs text-muted-foreground">
+                  Gerando pré-visualização...
+                </div>
+              )}
+            </div>
           </div>
         </DialogContent>
       </Dialog>
