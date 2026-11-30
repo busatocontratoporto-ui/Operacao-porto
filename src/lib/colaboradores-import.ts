@@ -330,6 +330,33 @@ function toIsoLocal(dt: Date): string {
   ).padStart(2, '0')}`;
 }
 
+function calcAvosProporcionais(inicioCiclo: Date, refDate: Date): number {
+  if (refDate < inicioCiclo) return 0;
+  let avos = 0;
+  for (let m = 0; m < 12; m++) {
+    const startM = new Date(inicioCiclo.getFullYear(), inicioCiclo.getMonth() + m, inicioCiclo.getDate());
+    const endM = new Date(inicioCiclo.getFullYear(), inicioCiclo.getMonth() + m + 1, inicioCiclo.getDate());
+    endM.setDate(endM.getDate() - 1);
+    if (refDate >= endM) {
+      avos++;
+    } else if (refDate >= startM) {
+      const diffDays = Math.round((refDate.getTime() - startM.getTime()) / 86400000) + 1;
+      if (diffDays >= 15) avos++;
+      break;
+    } else {
+      break;
+    }
+  }
+  return Math.min(12, Math.max(0, avos));
+}
+
+function buildCycleFromDate(anchor: Date, yearOffset: number): { inicio: Date; fim: Date } {
+  const inicio = new Date(anchor.getFullYear() + yearOffset, anchor.getMonth(), anchor.getDate());
+  const fim = new Date(anchor.getFullYear() + yearOffset + 1, anchor.getMonth(), anchor.getDate());
+  fim.setDate(fim.getDate() - 1);
+  return { inicio, fim };
+}
+
 export function calcularSituacaoFerias(
   dataAdmissao?: string | null,
   ultimaFerias?: string | null,
@@ -410,9 +437,10 @@ export function calcularSituacaoFerias(
     }
   }
 
-  // 2. Fallback: Cálculo CLT padrão a partir de Última Férias ou Data de Admissão
-  const baseStr = ultimaFerias || dataAdmissao || null;
-  if (!baseStr) {
+  // 2. Fallback: Cálculo CLT padrão SEMPRE ancorado na Data de Admissão
+  // (Última Férias quita os períodos aquisitivos já completados até aquela data, sem alterar o aniversário de admissão).
+  const anchorStr = dataAdmissao || ultimaFerias || null;
+  if (!anchorStr) {
     return {
       dataBase: null,
       origemBase: null,
@@ -432,8 +460,8 @@ export function calcularSituacaoFerias(
     };
   }
 
-  const baseDate = new Date(`${baseStr}T00:00:00`);
-  if (isNaN(baseDate.getTime())) {
+  const anchorDate = new Date(`${anchorStr}T00:00:00`);
+  if (isNaN(anchorDate.getTime())) {
     return {
       dataBase: null,
       origemBase: null,
@@ -453,19 +481,53 @@ export function calcularSituacaoFerias(
     };
   }
 
-  const fimAq = new Date(baseDate);
-  fimAq.setFullYear(fimAq.getFullYear() + 1);
-  fimAq.setDate(fimAq.getDate() - 1);
+  let yearOffset = 0;
+  let cycle = buildCycleFromDate(anchorDate, yearOffset);
+
+  if (dataAdmissao && ultimaFerias) {
+    // Avança pelos ciclos anuais da admissão já completados antes/até a Última Férias
+    while (yearOffset < 50 && toIsoLocal(cycle.fim) <= ultimaFerias) {
+      yearOffset++;
+      cycle = buildCycleFromDate(anchorDate, yearOffset);
+    }
+  } else if (!dataAdmissao && ultimaFerias) {
+    // Caso só tenha sido informada a Última Férias sem admissão cadastrada
+    cycle = buildCycleFromDate(anchorDate, 0);
+  }
+
+  const inicioAq = cycle.inicio;
+  const fimAq = cycle.fim;
+  const inicioAqIso = toIsoLocal(inicioAq);
   const fimAqIso = toIsoLocal(fimAq);
 
-  // Limite concessivo p/ gozo: fim aquisitivo + 11 meses (30 dias antes da dobra)
-  const limConcessivo = new Date(fimAq);
-  limConcessivo.setMonth(limConcessivo.getMonth() + 11);
+  // Limite máximo CLT p/ gozo dos 30 dias sem dobra: fim do período concessivo (fimAq + 1 ano) - 29 dias
+  const fimConcessivo = new Date(fimAq.getFullYear() + 1, fimAq.getMonth(), fimAq.getDate());
+  const limConcessivo = new Date(fimConcessivo);
+  limConcessivo.setDate(limConcessivo.getDate() - 29);
   const limIso = toIsoLocal(limConcessivo);
 
   const diasParaFimAq = Math.round((fimAq.getTime() - today.getTime()) / 86400000);
   const diasParaLimite = Math.round((limConcessivo.getTime() - today.getTime()) / 86400000);
   const concluiuAquisitivo = fimAqIso <= todayIso;
+
+  // Calcula quantos períodos aquisitivos já completaram até hoje e avos proporcionais do ciclo em curso
+  let feriasVencidasCount = 0;
+  if (concluiuAquisitivo) {
+    let checkOffset = yearOffset;
+    let checkCycle = cycle;
+    while (checkOffset < yearOffset + 10 && toIsoLocal(checkCycle.fim) <= todayIso) {
+      feriasVencidasCount++;
+      checkOffset++;
+      checkCycle = buildCycleFromDate(anchorDate, checkOffset);
+    }
+  }
+
+  const propCycleStart = concluiuAquisitivo
+    ? new Date(fimAq.getFullYear(), fimAq.getMonth(), fimAq.getDate() + 1)
+    : inicioAq;
+  const avos = calcAvosProporcionais(propCycleStart, today);
+  const feriasProporcionais = `${String(avos).padStart(2, '0')}/12`;
+  const diasDireito = concluiuAquisitivo ? 30 : avos * 2.5;
 
   let situacao: FeriasSituacao = 'EM_DIA';
   if (concluiuAquisitivo) {
@@ -473,15 +535,15 @@ export function calcularSituacaoFerias(
   }
 
   return {
-    dataBase: baseStr,
-    origemBase: ultimaFerias ? 'ULTIMA_FERIAS' : 'ADMISSAO',
+    dataBase: inicioAqIso,
+    origemBase: dataAdmissao ? 'ADMISSAO' : 'ULTIMA_FERIAS',
     proximoVencimento: concluiuAquisitivo ? limIso : fimAqIso,
     limiteGozo: limIso,
-    inicioAquisitivo: baseStr,
+    inicioAquisitivo: inicioAqIso,
     fimAquisitivo: fimAqIso,
-    feriasVencidasCount: concluiuAquisitivo ? 1 : 0,
-    feriasProporcionais: null,
-    diasDireito: concluiuAquisitivo ? 30 : null,
+    feriasVencidasCount,
+    feriasProporcionais,
+    diasDireito,
     diasAfastamento: 0,
     diasFaltas: 0,
     codigoDp: null,
