@@ -3,7 +3,8 @@ import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import {
   Palmtree, Plus, Trash2, Pencil, Upload, Download, Search,
-  Sun, CheckCircle2, Calendar, Eye, RefreshCw, Loader2, FileText, Megaphone, Copy, Image as ImageIcon
+  Sun, CheckCircle2, Calendar, Eye, RefreshCw, Loader2, FileText, Megaphone, Copy, Image as ImageIcon,
+  ArrowUpDown, ArrowUp, ArrowDown
 } from 'lucide-react';
 import {
   renderAgendaFeriasPageCanvas,
@@ -81,6 +82,67 @@ function hasScheduledVacation(v?: VacationRecord | null): boolean {
   return Boolean(v && (v.start_date || (v.scheduled_month && v.scheduled_month.trim() !== '')));
 }
 
+type VencSortKey = 'nome' | 'escala' | 'admissao' | 'aquisitivo' | 'limite' | 'ultima' | 'programacao';
+type ProgSortKey = 'nome' | 'cargo' | 'mes' | 'dias' | 'inicio' | 'fim' | 'status';
+type SortDir = 'asc' | 'desc';
+
+function compareNullable(a: string | number | null | undefined, b: string | number | null | undefined, dir: SortDir): number {
+  const aEmpty = a === null || a === undefined || a === '';
+  const bEmpty = b === null || b === undefined || b === '';
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1; // vazios sempre ficam por último
+  if (bEmpty) return -1;
+
+  let cmp = 0;
+  if (typeof a === 'number' && typeof b === 'number') {
+    cmp = a - b;
+  } else {
+    cmp = String(a).localeCompare(String(b), 'pt-BR', { sensitivity: 'base', numeric: true });
+  }
+  return dir === 'asc' ? cmp : -cmp;
+}
+
+function SortableTh({
+  label,
+  active,
+  dir,
+  align = 'left',
+  onClick,
+  className = '',
+}: {
+  label: string;
+  active: boolean;
+  dir: SortDir;
+  align?: 'left' | 'center' | 'right';
+  onClick: () => void;
+  className?: string;
+}) {
+  const justify = align === 'center' ? 'justify-center' : align === 'right' ? 'justify-end' : 'justify-start';
+  return (
+    <th className={`px-3 py-2.5 font-bold uppercase select-none ${className}`}>
+      <button
+        type="button"
+        onClick={onClick}
+        title={`Ordenar por ${label} (${active && dir === 'asc' ? 'decrescente' : 'crescente'})`}
+        className={`group inline-flex items-center gap-1 w-full ${justify} hover:text-foreground transition-colors ${
+          active ? 'text-primary' : 'text-muted-foreground'
+        }`}
+      >
+        <span>{label}</span>
+        {active ? (
+          dir === 'asc' ? (
+            <ArrowUp className="w-3.5 h-3.5 shrink-0 text-primary" />
+          ) : (
+            <ArrowDown className="w-3.5 h-3.5 shrink-0 text-primary" />
+          )
+        ) : (
+          <ArrowUpDown className="w-3 h-3 shrink-0 opacity-45 group-hover:opacity-100 transition-opacity" />
+        )}
+      </button>
+    </th>
+  );
+}
+
 export default function Ferias() {
   const navigate = useNavigate();
   const { canCreate, canEdit, canDelete } = usePermissions();
@@ -94,6 +156,8 @@ export default function Ferias() {
   const [monthFilter, setMonthFilter] = useState<string>('todos');
   const [search, setSearch] = useState('');
   const [savingDatesId, setSavingDatesId] = useState<string | null>(null);
+  const [vencSort, setVencSort] = useState<{ key: VencSortKey; dir: SortDir }>({ key: 'limite', dir: 'asc' });
+  const [progSort, setProgSort] = useState<{ key: ProgSortKey; dir: SortDir }>({ key: 'inicio', dir: 'asc' });
 
   const [vacDialogOpen, setVacDialogOpen] = useState(false);
   const [editVacDialogOpen, setEditVacDialogOpen] = useState(false);
@@ -247,6 +311,22 @@ export default function Ferias() {
       .sort((a, b) => (a.start_date || '9999').localeCompare(b.start_date || '9999'));
   }, [scheduledVacationsOnly, todayIso]);
 
+  function toggleVencSort(key: VencSortKey) {
+    setVencSort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: 'asc' }
+    );
+  }
+
+  function toggleProgSort(key: ProgSortKey) {
+    setProgSort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: 'asc' }
+    );
+  }
+
   const filteredVencimentos = useMemo(() => {
     const q = search.trim().toLowerCase();
     return vencimentoRows
@@ -263,31 +343,79 @@ export default function Ferias() {
         return true;
       })
       .sort((a, b) => {
-        const prio = { VENCIDA: 0, VENCENDO: 1, EM_DIA: 2, SEM_DATA: 3 };
-        if (prio[a.sit.situacao] !== prio[b.sit.situacao]) {
-          return prio[a.sit.situacao] - prio[b.sit.situacao];
+        const { key, dir } = vencSort;
+        let cmp = 0;
+        if (key === 'nome') {
+          cmp = compareNullable(a.func.nome, b.func.nome, dir);
+        } else if (key === 'escala') {
+          const escA = a.func.letra ? `Letra ${a.func.letra} ${a.func.turno || ''}` : a.func.turno || '';
+          const escB = b.func.letra ? `Letra ${b.func.letra} ${b.func.turno || ''}` : b.func.turno || '';
+          cmp = compareNullable(escA, escB, dir);
+        } else if (key === 'admissao') {
+          cmp = compareNullable(a.effectiveAdmissao, b.effectiveAdmissao, dir);
+        } else if (key === 'aquisitivo') {
+          cmp = compareNullable(a.sit.inicioAquisitivo, b.sit.inicioAquisitivo, dir);
+        } else if (key === 'limite') {
+          cmp = compareNullable(
+            a.sit.limiteGozo || a.sit.proximoVencimento,
+            b.sit.limiteGozo || b.sit.proximoVencimento,
+            dir
+          );
+        } else if (key === 'ultima') {
+          cmp = compareNullable(a.func.ultima_ferias, b.func.ultima_ferias, dir);
+        } else if (key === 'programacao') {
+          const progA = a.isScheduled && a.vac ? a.vac.start_date || a.vac.scheduled_month || '' : '';
+          const progB = b.isScheduled && b.vac ? b.vac.start_date || b.vac.scheduled_month || '' : '';
+          cmp = compareNullable(progA, progB, dir);
         }
-        // Dentro da mesma categoria, ordena pelo Limite p/ Gozo / Vencimento mais próximo
-        const da = a.sit.limiteGozo || a.sit.proximoVencimento || '9999-12-31';
-        const db = b.sit.limiteGozo || b.sit.proximoVencimento || '9999-12-31';
-        if (da !== db) return da.localeCompare(db);
-        return a.func.nome.localeCompare(b.func.nome);
+        if (cmp !== 0) return cmp;
+        return a.func.nome.localeCompare(b.func.nome, 'pt-BR');
       });
-  }, [vencimentoRows, feriasFilter, search]);
+  }, [vencimentoRows, feriasFilter, search, vencSort]);
 
   const filteredVacations = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return scheduledVacationsOnly.filter((v) => {
-      if (monthFilter !== 'todos' && (v.scheduled_month || '').toLowerCase() !== monthFilter.toLowerCase()) return false;
-      if (q) {
-        return (
-          (v.employee_name || '').toLowerCase().includes(q) ||
-          (v.cargo || '').toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [scheduledVacationsOnly, monthFilter, search]);
+    return scheduledVacationsOnly
+      .filter((v) => {
+        if (monthFilter !== 'todos' && (v.scheduled_month || '').toLowerCase() !== monthFilter.toLowerCase()) return false;
+        if (q) {
+          return (
+            (v.employee_name || '').toLowerCase().includes(q) ||
+            (v.cargo || '').toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const { key, dir } = progSort;
+        let cmp = 0;
+        if (key === 'nome') {
+          cmp = compareNullable(a.employee_name, b.employee_name, dir);
+        } else if (key === 'cargo') {
+          cmp = compareNullable(`${a.cargo || ''} ${a.letra || ''}`.trim(), `${b.cargo || ''} ${b.letra || ''}`.trim(), dir);
+        } else if (key === 'mes') {
+          const mA = MESES.findIndex((m) => m.toLowerCase() === (a.scheduled_month || '').toLowerCase());
+          const mB = MESES.findIndex((m) => m.toLowerCase() === (b.scheduled_month || '').toLowerCase());
+          cmp = compareNullable(mA >= 0 ? mA : null, mB >= 0 ? mB : null, dir);
+        } else if (key === 'dias') {
+          cmp = compareNullable(a.days_count, b.days_count, dir);
+        } else if (key === 'inicio') {
+          cmp = compareNullable(a.start_date, b.start_date, dir);
+        } else if (key === 'fim') {
+          cmp = compareNullable(a.end_date, b.end_date, dir);
+        } else if (key === 'status') {
+          const getSt = (v: VacationRecord) =>
+            v.start_date && v.end_date && todayIso >= v.start_date && todayIso <= v.end_date
+              ? 0
+              : v.end_date && v.end_date < todayIso
+                ? 2
+                : 1;
+          cmp = compareNullable(getSt(a), getSt(b), dir);
+        }
+        if (cmp !== 0) return cmp;
+        return (a.employee_name || '').localeCompare(b.employee_name || '', 'pt-BR');
+      });
+  }, [scheduledVacationsOnly, monthFilter, search, progSort, todayIso]);
 
   async function handleUpdateEmpDates(empId: string, field: 'data_admissao' | 'ultima_ferias', value: string) {
     if (!canEdit('ferias') && !canEdit('colaboradores')) {
@@ -821,13 +949,13 @@ export default function Ferias() {
                 <table className="w-full text-xs">
                   <thead className="sticky top-0 bg-muted/95 backdrop-blur-sm z-10 border-b border-border">
                     <tr>
-                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Colaborador</th>
-                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Escala</th>
-                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Data Admissão</th>
-                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Período Aquisitivo / Direito</th>
-                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Limite p/ Gozo (CLT)</th>
-                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Última Férias</th>
-                      <th className="text-left px-3 py-2.5 font-bold uppercase text-muted-foreground">Programação</th>
+                      <SortableTh label="Colaborador" active={vencSort.key === 'nome'} dir={vencSort.dir} onClick={() => toggleVencSort('nome')} />
+                      <SortableTh label="Escala" active={vencSort.key === 'escala'} dir={vencSort.dir} onClick={() => toggleVencSort('escala')} />
+                      <SortableTh label="Data Admissão" active={vencSort.key === 'admissao'} dir={vencSort.dir} onClick={() => toggleVencSort('admissao')} />
+                      <SortableTh label="Período Aquisitivo / Direito" active={vencSort.key === 'aquisitivo'} dir={vencSort.dir} onClick={() => toggleVencSort('aquisitivo')} />
+                      <SortableTh label="Limite p/ Gozo (CLT)" active={vencSort.key === 'limite'} dir={vencSort.dir} onClick={() => toggleVencSort('limite')} />
+                      <SortableTh label="Última Férias" active={vencSort.key === 'ultima'} dir={vencSort.dir} onClick={() => toggleVencSort('ultima')} />
+                      <SortableTh label="Programação" active={vencSort.key === 'programacao'} dir={vencSort.dir} onClick={() => toggleVencSort('programacao')} />
                       <th className="text-right px-3 py-2.5 font-bold uppercase text-muted-foreground">Ações</th>
                     </tr>
                   </thead>
@@ -1112,13 +1240,13 @@ export default function Ferias() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border bg-muted/30">
-                      <th className="text-left px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Colaborador</th>
-                      <th className="text-left px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Cargo / Turno</th>
-                      <th className="text-left px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Mês Prog.</th>
-                      <th className="text-center px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Dias</th>
-                      <th className="text-left px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Início</th>
-                      <th className="text-left px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Fim</th>
-                      <th className="text-left px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Status</th>
+                      <SortableTh label="Colaborador" active={progSort.key === 'nome'} dir={progSort.dir} onClick={() => toggleProgSort('nome')} className="text-[10px] px-4" />
+                      <SortableTh label="Cargo / Turno" active={progSort.key === 'cargo'} dir={progSort.dir} onClick={() => toggleProgSort('cargo')} className="text-[10px] px-4" />
+                      <SortableTh label="Mês Prog." active={progSort.key === 'mes'} dir={progSort.dir} onClick={() => toggleProgSort('mes')} className="text-[10px] px-4" />
+                      <SortableTh label="Dias" align="center" active={progSort.key === 'dias'} dir={progSort.dir} onClick={() => toggleProgSort('dias')} className="text-[10px] px-4" />
+                      <SortableTh label="Início" active={progSort.key === 'inicio'} dir={progSort.dir} onClick={() => toggleProgSort('inicio')} className="text-[10px] px-4" />
+                      <SortableTh label="Fim" active={progSort.key === 'fim'} dir={progSort.dir} onClick={() => toggleProgSort('fim')} className="text-[10px] px-4" />
+                      <SortableTh label="Status" active={progSort.key === 'status'} dir={progSort.dir} onClick={() => toggleProgSort('status')} className="text-[10px] px-4" />
                       <th className="text-right px-4 py-2.5 text-[10px] uppercase font-semibold text-muted-foreground">Ações</th>
                     </tr>
                   </thead>
