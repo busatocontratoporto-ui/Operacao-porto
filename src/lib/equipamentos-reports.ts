@@ -1254,7 +1254,7 @@ export function exportFrotaPortoExcelExecutive(equipamentos: EquipamentoPorto[])
     const ws: XLSX.WorkSheet = {};
     const merges: XLSX.Range[] = [];
     const rowHeights: { hpt: number }[] = [];
-    const cols = [28, 13, 13, 13, 14, 14];
+    const cols = [28, 12, 12, 12, 12, 13, 13, 14, 14];
 
     fillBanner(
       ws,
@@ -1267,38 +1267,126 @@ export function exportFrotaPortoExcelExecutive(equipamentos: EquipamentoPorto[])
 
     const famMap = new Map<
       string,
-      { total: number; ativos: number; proprios: number; locados: number; disp: number }
+      {
+        total: number;
+        ativos: number;
+        proprios: number;
+        locados: number;
+        corretivas: number;
+        preventivas: number;
+        disp: number;
+      }
     >();
     equipamentos.forEach((e) => {
       const k = e.tipoFamiliaCCO || 'Outro';
-      const cur = famMap.get(k) || { total: 0, ativos: 0, proprios: 0, locados: 0, disp: 0 };
+      const cur = famMap.get(k) || {
+        total: 0,
+        ativos: 0,
+        proprios: 0,
+        locados: 0,
+        corretivas: 0,
+        preventivas: 0,
+        disp: 0,
+      };
+      const stMeta = STATUS_OPERACIONAL_META[e.statusAtual] || STATUS_OPERACIONAL_META.DISPONIVEL;
       cur.total++;
       if (e.situacao === 'Ativo') cur.ativos++;
       if (e.frota.toUpperCase().includes('PRÓP') || e.frota.toUpperCase().includes('PROP')) cur.proprios++;
       else cur.locados++;
-      if (STATUS_OPERACIONAL_META[e.statusAtual]?.isDisponivel) cur.disp++;
+      if (stMeta.isCorretiva) cur.corretivas++;
+      else if (e.statusAtual === 'MANUTENCAO_PREVENTIVA') cur.preventivas++;
+      if (stMeta.isDisponivel) cur.disp++;
       famMap.set(k, cur);
     });
 
     let r = 3;
-    const headers = ['Família de Equipamento', 'Qtd Total', 'Ativos', 'Próprios', 'Locados', 'Disponíveis'];
+    const headers = [
+      'Família de Equipamento',
+      'Qtd Total',
+      'Ativos',
+      'Próprios',
+      'Locados',
+      'Corretivas',
+      'Preventivas',
+      'Disponíveis',
+      '% Disponível',
+    ];
     headers.forEach((h, c) => setCell(ws, r, c, h, STYLE_TH, 's'));
     rowHeights[r] = { hpt: 26 };
     r++;
+
+    const totals = {
+      total: 0,
+      ativos: 0,
+      proprios: 0,
+      locados: 0,
+      corretivas: 0,
+      preventivas: 0,
+      disp: 0,
+    };
 
     Array.from(famMap.entries())
       .sort((a, b) => b[1].total - a[1].total)
       .forEach(([fam, st], idx) => {
         const z = idx % 2 === 1;
+        const baseAtivo = st.ativos > 0 ? st.ativos : st.total;
+        const pctDisp = baseAtivo > 0 ? st.disp / baseAtivo : 0;
+
+        totals.total += st.total;
+        totals.ativos += st.ativos;
+        totals.proprios += st.proprios;
+        totals.locados += st.locados;
+        totals.corretivas += st.corretivas;
+        totals.preventivas += st.preventivas;
+        totals.disp += st.disp;
+
         setCell(ws, r, 0, fam, makeCellStyle(z, 'left', true), 's');
         setCell(ws, r, 1, st.total, makeCellStyle(z, 'center', true, undefined, '#,##0'), 'n');
         setCell(ws, r, 2, st.ativos, makeCellStyle(z, 'center', false, undefined, '#,##0'), 'n');
         setCell(ws, r, 3, st.proprios, makeCellStyle(z, 'center', false, 'blue', '#,##0'), 'n');
         setCell(ws, r, 4, st.locados, makeCellStyle(z, 'center', false, undefined, '#,##0'), 'n');
-        setCell(ws, r, 5, st.disp, makeCellStyle(z, 'center', true, 'green', '#,##0'), 'n');
+        setCell(
+          ws,
+          r,
+          5,
+          st.corretivas,
+          makeCellStyle(z, 'center', st.corretivas > 0, st.corretivas > 0 ? 'red' : undefined, '#,##0'),
+          'n'
+        );
+        setCell(
+          ws,
+          r,
+          6,
+          st.preventivas,
+          makeCellStyle(z, 'center', st.preventivas > 0, st.preventivas > 0 ? 'amber' : undefined, '#,##0'),
+          'n'
+        );
+        setCell(ws, r, 7, st.disp, makeCellStyle(z, 'center', true, 'green', '#,##0'), 'n');
+        setCell(
+          ws,
+          r,
+          8,
+          Number(pctDisp.toFixed(4)),
+          makeCellStyle(z, 'center', true, pctDisp >= 0.85 ? 'green' : pctDisp >= 0.7 ? 'amber' : 'red', '0.0%'),
+          'n'
+        );
         rowHeights[r] = { hpt: 21 };
         r++;
       });
+
+    const totalBase = totals.ativos > 0 ? totals.ativos : totals.total;
+    const totalPctDisp = totalBase > 0 ? totals.disp / totalBase : 0;
+    setCell(ws, r, 0, 'TOTAL GERAL DA FROTA', { ...STYLE_TOTAL, alignment: { horizontal: 'left', vertical: 'center' } }, 's');
+    setCell(ws, r, 1, totals.total, { ...STYLE_TOTAL, numFmt: '#,##0' }, 'n');
+    setCell(ws, r, 2, totals.ativos, { ...STYLE_TOTAL, numFmt: '#,##0' }, 'n');
+    setCell(ws, r, 3, totals.proprios, { ...STYLE_TOTAL, numFmt: '#,##0' }, 'n');
+    setCell(ws, r, 4, totals.locados, { ...STYLE_TOTAL, numFmt: '#,##0' }, 'n');
+    setCell(ws, r, 5, totals.corretivas, { ...STYLE_TOTAL, numFmt: '#,##0' }, 'n');
+    setCell(ws, r, 6, totals.preventivas, { ...STYLE_TOTAL, numFmt: '#,##0' }, 'n');
+    setCell(ws, r, 7, totals.disp, { ...STYLE_TOTAL, numFmt: '#,##0' }, 'n');
+    setCell(ws, r, 8, Number(totalPctDisp.toFixed(4)), { ...STYLE_TOTAL, numFmt: '0.0%' }, 'n');
+    rowHeights[r] = { hpt: 24 };
+    r++;
 
     finalizeSheet(ws, r, cols, merges, rowHeights);
     XLSX.utils.book_append_sheet(wb, ws, 'Resumo Frota Porto');
@@ -1409,6 +1497,10 @@ export async function exportFrotaPortoPdfExecutive(equipamentos: EquipamentoPort
     }
   }
 
+  const totalDisponiveis = equipamentos.filter((e) => STATUS_OPERACIONAL_META[e.statusAtual]?.isDisponivel).length;
+  const totalCorretivas = equipamentos.filter((e) => STATUS_OPERACIONAL_META[e.statusAtual]?.isCorretiva).length;
+  const totalPreventivas = equipamentos.filter((e) => e.statusAtual === 'MANUTENCAO_PREVENTIVA').length;
+
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
@@ -1417,7 +1509,7 @@ export async function exportFrotaPortoPdfExecutive(equipamentos: EquipamentoPort
   doc.setFontSize(8.5);
   doc.setTextColor(203, 213, 225);
   doc.text(
-    `Total Cadastrado: ${equipamentos.length} ativos   •   Sincronizado com CCO, Medição Porto & SSMA   •   Emitido em: ${emitidoEm}`,
+    `Total: ${equipamentos.length} ativos   •   Disponíveis: ${totalDisponiveis}   •   Corretivas: ${totalCorretivas}   •   Preventivas: ${totalPreventivas}   •   Emitido em: ${emitidoEm}`,
     55,
     18
   );
