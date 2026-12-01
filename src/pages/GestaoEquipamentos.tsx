@@ -426,6 +426,8 @@ export default function GestaoEquipamentos() {
                   canEdit={canWrite}
                   initialSearch={statusSearchPreset}
                   onOpenAnaliseOperacional={() => navigate('/equipamentos/analise')}
+                  onExportExcel={() => exportFrotaPortoExcelExecutive(payload.equipamentos)}
+                  onExportPdf={() => exportFrotaPortoPdfExecutive(payload.equipamentos)}
                   onRegisterStatusUpdate={handleRegisterStatusUpdate}
                 />
               )}
