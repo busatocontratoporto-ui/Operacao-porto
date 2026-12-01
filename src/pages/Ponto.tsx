@@ -36,6 +36,7 @@ interface Attendance {
   employee_id: string;
   date: string;
   status: string;
+  dias_afastamento?: number | null;
   observation: string;
   created_at: string;
   external_link_id?: string | null;
@@ -89,10 +90,11 @@ interface Func {
 
 const PONTO_STATUS_OPTIONS = [
   { value: 'falta_injustificada', label: 'Falta Injustificada' },
-  { value: 'falta_justificada', label: 'Falta Justificada' },
+  { value: 'atestado', label: 'Atestado Médico' },
   { value: 'extra', label: 'Hora Extra' },
   { value: 'banco_horas', label: 'Banco de Horas' },
   { value: 'abono', label: 'Abono' },
+  { value: 'ajuste_ponto', label: 'Ajuste de Ponto' },
 ];
 
 const statusLabels: Record<string, string> = {
@@ -100,10 +102,12 @@ const statusLabels: Record<string, string> = {
   presenca: 'Hora Extra',
   falta_injustificada: 'Falta Injustificada',
   falta: 'Falta Injustificada',
-  falta_justificada: 'Falta Justificada',
+  atestado: 'Atestado Médico',
   extra: 'Hora Extra',
   abono: 'Abono',
   banco_horas: 'Banco de Horas',
+  ajuste_ponto: 'Ajuste de Ponto',
+  falta_justificada: 'Falta Justificada (Legado)',
 };
 
 function statusBadge(status: string) {
@@ -111,8 +115,12 @@ function statusBadge(status: string) {
     case 'falta_injustificada':
     case 'falta':
       return 'bg-destructive/15 text-destructive';
-    case 'falta_justificada':
+    case 'atestado':
+      return 'bg-sky-500/15 text-sky-700';
+    case 'ajuste_ponto':
       return 'bg-amber-500/15 text-amber-700';
+    case 'falta_justificada':
+      return 'bg-slate-500/15 text-slate-700';
     case 'extra':
     case 'presente':
     case 'presenca':
@@ -156,7 +164,7 @@ export default function Ponto() {
   const [selectedEmployee, setSelectedEmployee] = useState<Func | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('todos');
   const [quadroFilter, setQuadroFilter] = useState<
-    'todos' | 'ocorrencias' | 'faltas' | 'extras' | 'limite_he' | 'advertencias'
+    'todos' | 'ocorrencias' | 'faltas' | 'atestados' | 'extras' | 'limite_he' | 'advertencias'
   >('todos');
   const [quadroLetraFilter, setQuadroLetraFilter] = useState<string>('TODAS');
 
@@ -165,7 +173,7 @@ export default function Ponto() {
 
   const [batchDate, setBatchDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [batchRows, setBatchRows] = useState<
-    { rowId: string; employee_id: string; date: string; status: string; observation: string }[]
+    { rowId: string; employee_id: string; date: string; status: string; observation: string; dias_afastamento: string }[]
   >(() => [
     {
       rowId: 'row_init',
@@ -173,6 +181,7 @@ export default function Ponto() {
       date: new Date().toISOString().slice(0, 10),
       status: 'falta_injustificada',
       observation: '',
+      dias_afastamento: '1',
     },
   ]);
 
@@ -290,7 +299,7 @@ export default function Ponto() {
         .select('*')
         .gte('date', period.start)
         .lte('date', period.end)
-        .not('status', 'in', '("atestado","afastamento","ferias")')
+        .not('status', 'in', '("afastamento","ferias")')
         .order('date', { ascending: false }),
       supabase.from('overtime_control').select('*').gte('period_start', period.start).lte('period_end', period.end),
       supabase.from('funcionarios').select('id, nome, turno, letra, cargo, departamento, status_colaborador, foto_url').order('nome'),
@@ -363,7 +372,10 @@ export default function Ponto() {
 
   // Metrics
   const faltasInjCount = filteredAttendance.filter((a) => a.status === 'falta_injustificada').length;
-  const faltasJustCount = filteredAttendance.filter((a) => a.status === 'falta_justificada' || a.status === 'abono').length;
+  const atestadosCount = filteredAttendance.filter((a) => a.status === 'atestado').length;
+  const ajustesAbonosCount = filteredAttendance.filter((a) =>
+    ['ajuste_ponto', 'abono', 'falta_justificada'].includes(a.status)
+  ).length;
   const extrasCount = filteredAttendance.filter((a) => a.status === 'extra').length;
   const bancoHorasCount = filteredAttendance.filter((a) => a.status === 'banco_horas').length;
 
@@ -390,14 +402,31 @@ export default function Ponto() {
   const blockedExtrasCount = extrasPerEmployee.filter((e) => e.count >= e.limit).length;
 
   const negativeHoursPerEmployee = useMemo(() => {
-    const map: Record<string, { name: string; faltasInj: number; faltasJust: number; banco: number; total: number }> = {};
+    const map: Record<
+      string,
+      { name: string; faltasInj: number; atestados: number; ajustes: number; banco: number; total: number }
+    > = {};
     filteredAttendance.forEach((a) => {
-      if (!['falta_injustificada', 'falta_justificada', 'banco_horas'].includes(a.status)) return;
+      if (
+        !['falta_injustificada', 'atestado', 'ajuste_ponto', 'abono', 'falta_justificada', 'banco_horas'].includes(
+          a.status
+        )
+      ) {
+        return;
+      }
       if (!map[a.employee_id]) {
-        map[a.employee_id] = { name: a.employee_name || 'Colaborador', faltasInj: 0, faltasJust: 0, banco: 0, total: 0 };
+        map[a.employee_id] = {
+          name: a.employee_name || 'Colaborador',
+          faltasInj: 0,
+          atestados: 0,
+          ajustes: 0,
+          banco: 0,
+          total: 0,
+        };
       }
       if (a.status === 'falta_injustificada') map[a.employee_id].faltasInj += 1;
-      if (a.status === 'falta_justificada') map[a.employee_id].faltasJust += 1;
+      if (a.status === 'atestado') map[a.employee_id].atestados += 1;
+      if (['ajuste_ponto', 'abono', 'falta_justificada'].includes(a.status)) map[a.employee_id].ajustes += 1;
       if (a.status === 'banco_horas') map[a.employee_id].banco += 1;
       map[a.employee_id].total += 1;
     });
@@ -405,14 +434,32 @@ export default function Ponto() {
   }, [filteredAttendance]);
 
   const dailyChartData = useMemo(() => {
-    const byDate: Record<string, { date: string; 'Faltas Inj.': number; 'Faltas Just./Abono': number; Extras: number; 'Banco de Horas': number }> = {};
+    const byDate: Record<
+      string,
+      {
+        date: string;
+        'Faltas Inj.': number;
+        Atestados: number;
+        'Ajuste / Abono': number;
+        Extras: number;
+        'Banco de Horas': number;
+      }
+    > = {};
     filteredAttendance.forEach((a) => {
       const key = a.date.slice(5).split('-').reverse().join('/');
       if (!byDate[key]) {
-        byDate[key] = { date: key, 'Faltas Inj.': 0, 'Faltas Just./Abono': 0, Extras: 0, 'Banco de Horas': 0 };
+        byDate[key] = {
+          date: key,
+          'Faltas Inj.': 0,
+          Atestados: 0,
+          'Ajuste / Abono': 0,
+          Extras: 0,
+          'Banco de Horas': 0,
+        };
       }
       if (a.status === 'falta_injustificada') byDate[key]['Faltas Inj.'] += 1;
-      else if (a.status === 'falta_justificada' || a.status === 'abono') byDate[key]['Faltas Just./Abono'] += 1;
+      else if (a.status === 'atestado') byDate[key].Atestados += 1;
+      else if (['ajuste_ponto', 'abono', 'falta_justificada'].includes(a.status)) byDate[key]['Ajuste / Abono'] += 1;
       else if (a.status === 'extra') byDate[key].Extras += 1;
       else if (a.status === 'banco_horas') byDate[key]['Banco de Horas'] += 1;
     });
@@ -448,18 +495,21 @@ export default function Ponto() {
     const allRows = funcionarios.map((f) => {
       const empAtt = attByEmp.get(f.id) || [];
       const fInj = empAtt.filter((a) => a.status === 'falta_injustificada').length;
-      const fJust = empAtt.filter((a) => a.status === 'falta_justificada' || a.status === 'abono').length;
+      const atest = empAtt.filter((a) => a.status === 'atestado').length;
+      const fJust = empAtt.filter((a) =>
+        ['ajuste_ponto', 'abono', 'falta_justificada'].includes(a.status)
+      ).length;
       const ext = empAtt.filter((a) => a.status === 'extra').length;
       const bh = empAtt.filter((a) => a.status === 'banco_horas').length;
       const wCount = warnByEmp.get(f.id) || 0;
-      const totalOcorrencias = fInj + fJust + ext + bh + wCount;
+      const totalOcorrencias = fInj + atest + fJust + ext + bh + wCount;
       const blocked = ext >= 3;
 
       let situacao: 'LIMITE_HE' | 'ATENCAO' | 'COM_EXTRAS' | 'AJUSTE' | 'REGULAR' = 'REGULAR';
       if (blocked) situacao = 'LIMITE_HE';
       else if (fInj > 0 || wCount > 0) situacao = 'ATENCAO';
       else if (ext > 0) situacao = 'COM_EXTRAS';
-      else if (fJust > 0 || bh > 0) situacao = 'AJUSTE';
+      else if (atest > 0 || fJust > 0 || bh > 0) situacao = 'AJUSTE';
 
       const recentTags = empAtt.slice(0, 3).map((a) => ({
         id: a.id,
@@ -467,8 +517,12 @@ export default function Ponto() {
         label:
           a.status === 'falta_injustificada'
             ? 'Falta Inj.'
+            : a.status === 'atestado'
+            ? `Atestado${a.dias_afastamento && a.dias_afastamento > 1 ? ` (${a.dias_afastamento}d)` : ''}`
+            : a.status === 'ajuste_ponto'
+            ? 'Ajuste Ponto'
             : a.status === 'falta_justificada'
-            ? 'Falta Just.'
+            ? 'Justif. (Leg.)'
             : a.status === 'extra'
             ? 'Extra'
             : a.status === 'banco_horas'
@@ -480,6 +534,7 @@ export default function Ponto() {
       return {
         func: f,
         fInj,
+        atest,
         fJust,
         ext,
         bh,
@@ -499,6 +554,7 @@ export default function Ponto() {
       todos: allRows.length,
       ocorrencias: allRows.filter((r) => r.totalOcorrencias > 0).length,
       faltas: allRows.filter((r) => r.fInj > 0).length,
+      atestados: allRows.filter((r) => r.atest > 0).length,
       extras: allRows.filter((r) => r.ext > 0).length,
       limite_he: allRows.filter((r) => r.blocked).length,
       advertencias: allRows.filter((r) => r.wCount > 0).length,
@@ -512,6 +568,7 @@ export default function Ponto() {
         }
         if (quadroFilter === 'ocorrencias' && r.totalOcorrencias === 0) return false;
         if (quadroFilter === 'faltas' && r.fInj === 0) return false;
+        if (quadroFilter === 'atestados' && r.atest === 0) return false;
         if (quadroFilter === 'extras' && r.ext === 0) return false;
         if (quadroFilter === 'limite_he' && !r.blocked) return false;
         if (quadroFilter === 'advertencias' && r.wCount === 0) return false;
@@ -562,12 +619,23 @@ export default function Ponto() {
         }
       }
 
-      const { error } = await supabase.from('daily_attendance').insert({
+      const payload: {
+        employee_id: string;
+        date: string;
+        status: string;
+        observation: string;
+        dias_afastamento?: number | null;
+      } = {
         employee_id: item.employee_id,
         date: item.date,
         status: statusToSave,
         observation: item.observation.trim(),
-      });
+      };
+      if (item.status === 'atestado') {
+        payload.dias_afastamento = Math.max(1, parseInt(item.dias_afastamento || '1', 10) || 1);
+      }
+
+      const { error } = await supabase.from('daily_attendance').insert(payload);
 
       if (error) {
         const empName = funcionarios.find((f) => f.id === item.employee_id)?.nome || 'Colaborador';
@@ -575,6 +643,14 @@ export default function Ponto() {
         else toast.error(`Erro ao registrar ${empName}: ${error.message}`);
         remainingRows.push(item);
         continue;
+      }
+
+      if (item.status === 'atestado') {
+        await logAudit({
+          action: 'atestado_created',
+          table_name: 'daily_attendance',
+          details: { employee_id: item.employee_id, date: item.date, origem: 'ponto' },
+        });
       }
 
       if (item.status === 'extra') {
@@ -621,7 +697,14 @@ export default function Ponto() {
       const today = new Date().toISOString().slice(0, 10);
       setBatchDate(today);
       setBatchRows([
-        { rowId: `row_${Date.now()}`, employee_id: '', date: today, status: 'falta_injustificada', observation: '' },
+        {
+          rowId: `row_${Date.now()}`,
+          employee_id: '',
+          date: today,
+          status: 'falta_injustificada',
+          observation: '',
+          dias_afastamento: '1',
+        },
       ]);
       setDialogOpen(false);
     }
@@ -654,11 +737,12 @@ export default function Ponto() {
       toast.error('Sem permissão para excluir apontamentos.');
       return;
     }
+    const target = attendance.find((a) => a.id === id);
     const { error } = await supabase.from('daily_attendance').delete().eq('id', id);
     if (error) toast.error('Erro ao remover: ' + error.message);
     else {
       await logAudit({
-        action: 'ponto_deleted',
+        action: target?.status === 'atestado' ? 'atestado_deleted' : 'ponto_deleted',
         table_name: 'daily_attendance',
         record_id: id,
       });
@@ -698,12 +782,17 @@ export default function Ponto() {
         const status =
           rawStatus === 'presente' || rawStatus === 'presenca' || rawStatus === 'presença'
             ? 'extra'
+            : rawStatus === 'atestado medico' || rawStatus === 'atestado médico'
+            ? 'atestado'
+            : rawStatus === 'ajuste' || rawStatus === 'ajuste de ponto'
+            ? 'ajuste_ponto'
             : rawStatus;
         const obs = String(row['Observação'] || row['observacao'] || row['Obs'] || '');
         await supabase.from('daily_attendance').insert({
           employee_id: empId,
           date: dateStr,
           status,
+          ...(status === 'atestado' ? { dias_afastamento: 1 } : {}),
           observation: obs,
         });
         imported++;
@@ -848,14 +937,18 @@ export default function Ponto() {
       )}
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <div className="kpi-card danger">
           <p className="text-2xl font-bold">{faltasInjCount}</p>
           <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">Faltas Injustificadas</p>
         </div>
+        <div className="kpi-card">
+          <p className="text-2xl font-bold text-sky-600">{atestadosCount}</p>
+          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">Atestados Médicos</p>
+        </div>
         <div className="kpi-card warning">
-          <p className="text-2xl font-bold">{faltasJustCount}</p>
-          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">Faltas Justif. / Abonos</p>
+          <p className="text-2xl font-bold">{ajustesAbonosCount}</p>
+          <p className="text-[10px] font-bold uppercase tracking-wider opacity-75 mt-1">Ajuste Ponto / Abonos</p>
         </div>
         <div className="kpi-card purple">
           <p className="text-2xl font-bold">{extrasCount}</p>
@@ -894,7 +987,8 @@ export default function Ponto() {
                       <Tooltip />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
                       <Bar dataKey="Faltas Inj." stackId="a" fill="#ef4444" />
-                      <Bar dataKey="Faltas Just./Abono" stackId="a" fill="#f59e0b" />
+                      <Bar dataKey="Atestados" stackId="a" fill="#0ea5e9" />
+                      <Bar dataKey="Ajuste / Abono" stackId="a" fill="#f59e0b" />
                       <Bar dataKey="Extras" stackId="a" fill="#8b5cf6" />
                       <Bar dataKey="Banco de Horas" stackId="a" fill="#3b82f6" radius={[3, 3, 0, 0]} />
                     </BarChart>
@@ -972,10 +1066,10 @@ export default function Ponto() {
             )}
           </div>
 
-          {/* Horas Negativas & Banco */}
+          {/* Horas Negativas & Ocorrências */}
           <div className="corporate-section p-5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-4">
-              <MinusCircle className="w-3.5 h-3.5 inline mr-1.5" /> Faltas & Banco de Horas por Colaborador
+              <MinusCircle className="w-3.5 h-3.5 inline mr-1.5" /> Faltas, Atestados, Ajustes & Banco de Horas por Colaborador
             </h3>
             {negativeHoursPerEmployee.length > 0 ? (
               <div className="overflow-x-auto">
@@ -984,7 +1078,8 @@ export default function Ponto() {
                     <tr className="border-b border-border bg-muted/30">
                       <th className="text-left px-4 py-2 text-[10px] uppercase font-semibold text-muted-foreground">Colaborador</th>
                       <th className="text-center px-4 py-2 text-[10px] uppercase font-semibold text-muted-foreground">Faltas Injustif.</th>
-                      <th className="text-center px-4 py-2 text-[10px] uppercase font-semibold text-muted-foreground">Faltas Justif.</th>
+                      <th className="text-center px-4 py-2 text-[10px] uppercase font-semibold text-muted-foreground">Atestado Méd.</th>
+                      <th className="text-center px-4 py-2 text-[10px] uppercase font-semibold text-muted-foreground">Ajuste / Abono</th>
                       <th className="text-center px-4 py-2 text-[10px] uppercase font-semibold text-muted-foreground">Banco de Horas</th>
                       <th className="text-center px-4 py-2 text-[10px] uppercase font-semibold text-muted-foreground">Total Ocorrências</th>
                     </tr>
@@ -994,7 +1089,8 @@ export default function Ponto() {
                       <tr key={emp.name} className="border-b border-border/50 hover:bg-muted/20">
                         <td className="px-4 py-2.5 font-medium text-xs">{emp.name}</td>
                         <td className="px-4 py-2.5 text-center text-xs font-bold text-destructive">{emp.faltasInj}</td>
-                        <td className="px-4 py-2.5 text-center text-xs">{emp.faltasJust}</td>
+                        <td className="px-4 py-2.5 text-center text-xs font-semibold text-sky-600">{emp.atestados}</td>
+                        <td className="px-4 py-2.5 text-center text-xs font-semibold text-amber-700">{emp.ajustes}</td>
                         <td className="px-4 py-2.5 text-center text-xs font-semibold text-blue-600">{emp.banco}</td>
                         <td className="px-4 py-2.5 text-center text-xs font-bold">{emp.total}</td>
                       </tr>
@@ -1003,7 +1099,7 @@ export default function Ponto() {
                 </table>
               </div>
             ) : (
-              <p className="text-center py-6 text-sm text-muted-foreground">Nenhuma falta ou banco de horas registrado no período.</p>
+              <p className="text-center py-6 text-sm text-muted-foreground">Nenhuma ocorrência ou banco de horas registrado no período.</p>
             )}
           </div>
         </TabsContent>
@@ -1042,6 +1138,7 @@ export default function Ponto() {
                         <td className="px-4 py-2.5">
                           <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-semibold ${statusBadge(a.status)}`}>
                             {statusLabels[a.status] || a.status}
+                            {a.status === 'atestado' && a.dias_afastamento ? ` (${a.dias_afastamento}d)` : ''}
                           </span>
                         </td>
                         <td className="px-4 py-2.5 text-xs text-muted-foreground max-w-[280px]">
@@ -1111,6 +1208,7 @@ export default function Ponto() {
                 { key: 'todos', label: 'Todos', count: quadroSummary.counts.todos, activeCls: 'bg-primary text-primary-foreground border-primary' },
                 { key: 'ocorrencias', label: 'Com Ocorrências', count: quadroSummary.counts.ocorrencias, activeCls: 'bg-blue-600 text-white border-blue-600' },
                 { key: 'faltas', label: 'Faltas Inj.', count: quadroSummary.counts.faltas, activeCls: 'bg-destructive text-white border-destructive' },
+                { key: 'atestados', label: 'Atestados', count: quadroSummary.counts.atestados, activeCls: 'bg-sky-600 text-white border-sky-600' },
                 { key: 'extras', label: 'Com Extras', count: quadroSummary.counts.extras, activeCls: 'bg-purple-600 text-white border-purple-600' },
                 { key: 'limite_he', label: 'Limite HE (3/3)', count: quadroSummary.counts.limite_he, activeCls: 'bg-red-700 text-white border-red-700' },
                 { key: 'advertencias', label: 'Advertências', count: quadroSummary.counts.advertencias, activeCls: 'bg-amber-600 text-white border-amber-600' },
@@ -1147,7 +1245,8 @@ export default function Ponto() {
                     <th className="text-left px-4 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Colaborador</th>
                     <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Situação</th>
                     <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Faltas Inj.</th>
-                    <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Just./Abono</th>
+                    <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Atestado</th>
+                    <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Ajuste/Abono</th>
                     <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Horas Extras</th>
                     <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Banco H.</th>
                     <th className="text-center px-3 py-2.5 text-[10px] uppercase font-bold text-muted-foreground">Advert.</th>
@@ -1157,12 +1256,12 @@ export default function Ponto() {
                 <tbody className="divide-y divide-border/50">
                   {quadroSummary.filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-10 text-center text-xs text-muted-foreground">
+                      <td colSpan={9} className="py-10 text-center text-xs text-muted-foreground">
                         Nenhum colaborador encontrado para este filtro no período selecionado.
                       </td>
                     </tr>
                   ) : (
-                    quadroSummary.filtered.map(({ func: f, fInj, fJust, ext, bh, wCount, blocked, situacao, recentTags }) => {
+                    quadroSummary.filtered.map(({ func: f, fInj, atest, fJust, ext, bh, wCount, blocked, situacao, recentTags }) => {
                       const sitBadge =
                         situacao === 'LIMITE_HE'
                           ? { label: 'Limite HE', cls: 'bg-destructive/15 text-destructive border-destructive/30' }
@@ -1220,6 +1319,15 @@ export default function Ponto() {
                             {fInj > 0 ? (
                               <span className="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full bg-destructive/15 text-destructive font-mono font-bold text-xs">
                                 {fInj}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground/40 font-mono text-xs">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            {atest > 0 ? (
+                              <span className="inline-flex items-center justify-center min-w-[24px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 font-mono font-bold text-xs">
+                                {atest}
                               </span>
                             ) : (
                               <span className="text-muted-foreground/40 font-mono text-xs">—</span>
@@ -1378,6 +1486,7 @@ export default function Ponto() {
                       date: batchDate,
                       status: 'falta_injustificada',
                       observation: '',
+                      dias_afastamento: '1',
                     },
                   ])
                 }
@@ -1449,8 +1558,30 @@ export default function Ponto() {
                         </SelectContent>
                       </Select>
                     </div>
-                    <div className="sm:col-span-12 space-y-1">
-                      <Label className="text-xs">Motivo / Justificativa Individual</Label>
+                    {row.status === 'atestado' && (
+                      <div className="sm:col-span-3 space-y-1">
+                        <Label className="text-xs">Dias de Afastamento</Label>
+                        <Input
+                          type="number"
+                          min={1}
+                          value={row.dias_afastamento || '1'}
+                          onChange={(e) =>
+                            setBatchRows((prev) =>
+                              prev.map((r) =>
+                                r.rowId === row.rowId ? { ...r, dias_afastamento: e.target.value } : r
+                              )
+                            )
+                          }
+                          className="h-10"
+                        />
+                      </div>
+                    )}
+                    <div className={`${row.status === 'atestado' ? 'sm:col-span-9' : 'sm:col-span-12'} space-y-1`}>
+                      <Label className="text-xs">
+                        {row.status === 'atestado'
+                          ? 'Observação (sincronizado automaticamente com a aba Atestados)'
+                          : 'Motivo / Justificativa Individual'}
+                      </Label>
                       <Input
                         value={row.observation}
                         onChange={(e) =>
@@ -1458,7 +1589,13 @@ export default function Ponto() {
                             prev.map((r) => (r.rowId === row.rowId ? { ...r, observation: e.target.value } : r))
                           )
                         }
-                        placeholder="Motivo específico deste colaborador..."
+                        placeholder={
+                          row.status === 'atestado'
+                            ? 'Ex: Atestado médico entregue ao supervisor (CID/CRM opcional na aba Atestados)...'
+                            : row.status === 'ajuste_ponto'
+                            ? 'Ex: Esquecimento de marcação de saída / Correção relógio de ponto...'
+                            : 'Motivo específico deste colaborador...'
+                        }
                       />
                     </div>
                   </div>

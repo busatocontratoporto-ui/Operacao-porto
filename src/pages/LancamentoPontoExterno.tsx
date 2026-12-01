@@ -78,10 +78,11 @@ interface DraftEntry {
 
 const PONTO_STATUS_OPTIONS = [
   { value: 'falta_injustificada', label: 'Falta Injustificada' },
-  { value: 'falta_justificada', label: 'Falta Justificada' },
+  { value: 'atestado', label: 'Atestado Médico' },
   { value: 'extra', label: 'Hora Extra' },
   { value: 'banco_horas', label: 'Banco de Horas' },
   { value: 'abono', label: 'Abono' },
+  { value: 'ajuste_ponto', label: 'Ajuste de Ponto' },
 ];
 
 const STATUS_LABELS: Record<string, string> = {
@@ -89,10 +90,12 @@ const STATUS_LABELS: Record<string, string> = {
   presenca: 'Hora Extra',
   falta_injustificada: 'Falta Injustificada',
   falta: 'Falta Injustificada',
-  falta_justificada: 'Falta Justificada',
+  atestado: 'Atestado Médico',
   extra: 'Hora Extra',
   banco_horas: 'Banco de Horas',
   abono: 'Abono',
+  ajuste_ponto: 'Ajuste de Ponto',
+  falta_justificada: 'Falta Justificada (Legado)',
 };
 
 function statusBadgeClass(status: string): string {
@@ -100,8 +103,12 @@ function statusBadgeClass(status: string): string {
     case 'falta_injustificada':
     case 'falta':
       return 'bg-destructive/15 text-destructive border-destructive/25';
-    case 'falta_justificada':
+    case 'atestado':
+      return 'bg-sky-500/15 text-sky-700 border-sky-500/25';
+    case 'ajuste_ponto':
       return 'bg-amber-500/15 text-amber-700 border-amber-500/25';
+    case 'falta_justificada':
+      return 'bg-slate-500/15 text-slate-700 border-slate-500/25';
     case 'extra':
     case 'presente':
     case 'presenca':
@@ -803,11 +810,21 @@ export default function LancamentoPontoExterno() {
                   </div>
 
                   <div className="space-y-1 md:col-span-12">
-                    <Label className="text-xs">Motivo / Justificativa Individual deste Colaborador</Label>
+                    <Label className="text-xs">
+                      {row.status === 'atestado'
+                        ? 'Observação (sincronizado com Atestados — não informe CID/CRM neste link por LGPD)'
+                        : 'Motivo / Justificativa Individual deste Colaborador'}
+                    </Label>
                     <Input
                       value={row.observation}
                       onChange={(e) => updateEntry(row.rowId, { observation: e.target.value })}
-                      placeholder="Ex: Dobrou turno na Pipa / Falta sem aviso / Compensação autorizada / Atraso transporte..."
+                      placeholder={
+                        row.status === 'atestado'
+                          ? 'Ex: Entregou atestado médico na portaria / Aguardando lançamento de dias pelo RH...'
+                          : row.status === 'ajuste_ponto'
+                          ? 'Ex: Esquecimento de marcação de saída / Correção de horário no ponto...'
+                          : 'Ex: Dobrou turno na Pipa / Falta sem aviso / Compensação autorizada / Atraso transporte...'
+                      }
                     />
                   </div>
                 </div>

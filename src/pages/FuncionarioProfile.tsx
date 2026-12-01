@@ -171,10 +171,12 @@ const PONTO_STATUS_LABELS: Record<string, string> = {
   presenca: 'Hora Extra',
   falta: 'Falta Injustificada',
   falta_injustificada: 'Falta Injustificada',
-  falta_justificada: 'Falta Justificada',
+  atestado: 'Atestado Médico',
   extra: 'Hora Extra',
   banco_horas: 'Banco de Horas',
   abono: 'Abono',
+  ajuste_ponto: 'Ajuste de Ponto',
+  falta_justificada: 'Falta Justificada (Legado)',
   ferias: 'Férias',
 };
 
@@ -183,10 +185,12 @@ const PONTO_STATUS_COLORS: Record<string, string> = {
   presenca: 'bg-purple-500/10 text-purple-700 border-purple-500/20',
   falta: 'bg-destructive/10 text-destructive border-destructive/20',
   falta_injustificada: 'bg-destructive/10 text-destructive border-destructive/20',
-  falta_justificada: 'bg-amber-500/10 text-amber-700 border-amber-500/20',
+  atestado: 'bg-sky-500/10 text-sky-700 border-sky-500/20',
+  ajuste_ponto: 'bg-amber-500/10 text-amber-700 border-amber-500/20',
+  falta_justificada: 'bg-slate-500/10 text-slate-700 border-slate-500/20',
   extra: 'bg-purple-500/10 text-purple-700 border-purple-500/20',
   banco_horas: 'bg-indigo-500/10 text-indigo-700 border-indigo-500/20',
-  abono: 'bg-yellow-500/10 text-yellow-700 border-yellow-500/20',
+  abono: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20',
   ferias: 'bg-teal-500/10 text-teal-700 border-teal-500/20',
 };
 
@@ -395,6 +399,7 @@ export default function FuncionarioProfile() {
     date: new Date().toISOString().slice(0, 10),
     status: 'extra',
     observation: '',
+    dias_afastamento: '1',
   });
   const [deleteAttendanceId, setDeleteAttendanceId] = useState<string | null>(null);
 
@@ -515,9 +520,9 @@ export default function FuncionarioProfile() {
     loadData();
   }, [loadData]);
 
-  // Derived splits: Ponto vs Atestados
+  // Derived splits: Ponto (sincronizado com Atestados) vs Atestados Médicos
   const pontoRecords = useMemo(
-    () => attendanceRecords.filter((r) => !['atestado', 'afastamento'].includes(r.status)),
+    () => attendanceRecords.filter((r) => !['afastamento', 'ferias'].includes(r.status)),
     [attendanceRecords]
   );
 
@@ -529,7 +534,10 @@ export default function FuncionarioProfile() {
   const filteredPontoRecords = useMemo(() => {
     if (pontoFilter === 'TODOS') return pontoRecords;
     if (pontoFilter === 'FALTAS') {
-      return pontoRecords.filter((r) => ['falta', 'falta_injustificada', 'falta_justificada'].includes(r.status));
+      return pontoRecords.filter((r) => ['falta', 'falta_injustificada'].includes(r.status));
+    }
+    if (pontoFilter === 'AJUSTES_ABONOS') {
+      return pontoRecords.filter((r) => ['ajuste_ponto', 'abono', 'falta_justificada'].includes(r.status));
     }
     return pontoRecords.filter((r) => r.status === pontoFilter);
   }, [pontoRecords, pontoFilter]);
@@ -542,11 +550,13 @@ export default function FuncionarioProfile() {
     const faltasInjust = pontoRecords.filter((r) => r.status === 'falta' || r.status === 'falta_injustificada').length;
     const faltasJust = pontoRecords.filter((r) => r.status === 'falta_justificada').length;
     const abonos = pontoRecords.filter((r) => r.status === 'abono').length;
+    const ajustes = pontoRecords.filter((r) => r.status === 'ajuste_ponto').length;
+    const atestados = pontoRecords.filter((r) => r.status === 'atestado').length;
     const extrasTotal = pontoRecords.filter((r) => r.status === 'extra').length;
     const extrasMes = pontoRecords.filter((r) => r.status === 'extra' && r.date.startsWith(currentMonthPrefix)).length;
     const bancoHoras = pontoRecords.filter((r) => r.status === 'banco_horas').length;
     const saldoLiquidoBanco = bancoHoras - faltasInjust;
-    return { faltasInjust, faltasJust, abonos, extrasTotal, extrasMes, bancoHoras, saldoLiquidoBanco };
+    return { faltasInjust, faltasJust, abonos, ajustes, atestados, extrasTotal, extrasMes, bancoHoras, saldoLiquidoBanco };
   }, [pontoRecords, currentMonthPrefix]);
 
   // Vacation Eligibility (integrado ao espelho DP / Domínio)
@@ -613,16 +623,19 @@ export default function FuncionarioProfile() {
   const recentTimeline = useMemo(() => {
     const items: { id: string; date: string; category: string; title: string; subtitle: string; badgeClass: string }[] = [];
 
-    pontoRecords.slice(0, 8).forEach((r) => {
-      items.push({
-        id: `ponto-${r.id}`,
-        date: r.date,
-        category: 'Ponto',
-        title: PONTO_STATUS_LABELS[r.status] || r.status,
-        subtitle: r.observation || 'Apontamento registrado em Controle de Ponto',
-        badgeClass: PONTO_STATUS_COLORS[r.status] || 'bg-muted text-foreground',
+    pontoRecords
+      .filter((r) => r.status !== 'atestado')
+      .slice(0, 8)
+      .forEach((r) => {
+        items.push({
+          id: `ponto-${r.id}`,
+          date: r.date,
+          category: 'Ponto',
+          title: PONTO_STATUS_LABELS[r.status] || r.status,
+          subtitle: r.observation || 'Apontamento registrado em Controle de Ponto',
+          badgeClass: PONTO_STATUS_COLORS[r.status] || 'bg-muted text-foreground',
+        });
       });
-    });
 
     atestadoRecords.slice(0, 6).forEach((r) => {
       const dias = Math.max(1, Number(r.dias_afastamento || 1));
@@ -735,13 +748,24 @@ export default function FuncionarioProfile() {
   async function handleCreatePonto() {
     if (!func || !pontoForm.date) return;
     setSavingPonto(true);
+    const payload: {
+      employee_id: string;
+      date: string;
+      status: string;
+      observation: string;
+      dias_afastamento?: number | null;
+    } = {
+      employee_id: func.id,
+      date: pontoForm.date,
+      status: pontoForm.status,
+      observation: pontoForm.observation.trim(),
+    };
+    if (pontoForm.status === 'atestado') {
+      payload.dias_afastamento = Math.max(1, parseInt(pontoForm.dias_afastamento || '1', 10) || 1);
+    }
+
     const { error } = await supabase.from('daily_attendance').upsert(
-      {
-        employee_id: func.id,
-        date: pontoForm.date,
-        status: pontoForm.status,
-        observation: pontoForm.observation.trim(),
-      },
+      payload,
       { onConflict: 'employee_id,date' }
     );
     setSavingPonto(false);
@@ -749,9 +773,13 @@ export default function FuncionarioProfile() {
       toast.error(`Erro ao registrar ponto: ${error.message}`);
       return;
     }
-    toast.success('Apontamento salvo no histórico do colaborador!');
+    toast.success(
+      pontoForm.status === 'atestado'
+        ? 'Atestado médico salvo e sincronizado com Ponto & Atestados!'
+        : 'Apontamento salvo no histórico do colaborador!'
+    );
     setPontoDialogOpen(false);
-    setPontoForm({ date: new Date().toISOString().slice(0, 10), status: 'extra', observation: '' });
+    setPontoForm({ date: new Date().toISOString().slice(0, 10), status: 'extra', observation: '', dias_afastamento: '1' });
     loadData();
   }
 
@@ -1085,11 +1113,12 @@ export default function FuncionarioProfile() {
     );
     y += 4;
 
-    if (pontoRecords.length > 0) {
+    const pontoPdfRows = pontoRecords.filter((r) => r.status !== 'atestado');
+    if (pontoPdfRows.length > 0) {
       autoTable(doc, {
         startY: y,
         head: [['Data', 'Tipo de Apontamento', 'Observação']],
-        body: pontoRecords.slice(0, 20).map((r) => [
+        body: pontoPdfRows.slice(0, 20).map((r) => [
           fmtDate(r.date),
           PONTO_STATUS_LABELS[r.status] || r.status,
           r.observation || '—',
@@ -1690,8 +1719,8 @@ export default function FuncionarioProfile() {
               <p className="text-xl font-black mt-1 text-destructive">{pontoStats.faltasInjust}</p>
             </div>
             <div className="glass-card rounded-xl p-3.5 border border-border/60">
-              <p className="text-[11px] text-muted-foreground">Justificadas / Abonos</p>
-              <p className="text-xl font-black mt-1 text-amber-600">{pontoStats.faltasJust + pontoStats.abonos}</p>
+              <p className="text-[11px] text-muted-foreground">Ajuste Ponto / Abonos</p>
+              <p className="text-xl font-black mt-1 text-amber-600">{pontoStats.ajustes + pontoStats.abonos + pontoStats.faltasJust}</p>
             </div>
             <div className="glass-card rounded-xl p-3.5 border border-border/60">
               <p className="text-[11px] text-muted-foreground">Advertências</p>
@@ -1703,7 +1732,7 @@ export default function FuncionarioProfile() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-base">Apontamentos de Ponto, Extras & Banco de Horas</h3>
-                <p className="text-xs text-muted-foreground">Histórico individual sincronizado com a aba Ponto</p>
+                <p className="text-xs text-muted-foreground">Histórico individual sincronizado com as abas Ponto &amp; Atestados</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Select value={pontoFilter} onValueChange={setPontoFilter}>
@@ -1714,9 +1743,10 @@ export default function FuncionarioProfile() {
                     <SelectItem value="TODOS">Todos os tipos</SelectItem>
                     <SelectItem value="extra">Horas Extras</SelectItem>
                     <SelectItem value="banco_horas">Banco de Horas</SelectItem>
-                    <SelectItem value="FALTAS">Faltas</SelectItem>
+                    <SelectItem value="FALTAS">Faltas Injustificadas</SelectItem>
+                    <SelectItem value="atestado">Atestados Médicos</SelectItem>
+                    <SelectItem value="ajuste_ponto">Ajuste de Ponto</SelectItem>
                     <SelectItem value="abono">Abonos</SelectItem>
-                    <SelectItem value="presente">Presenças</SelectItem>
                   </SelectContent>
                 </Select>
                 {canCreatePonto && (
@@ -1758,6 +1788,7 @@ export default function FuncionarioProfile() {
                             }`}
                           >
                             {PONTO_STATUS_LABELS[r.status] || r.status}
+                            {r.status === 'atestado' && r.dias_afastamento ? ` (${r.dias_afastamento}d)` : ''}
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-xs text-muted-foreground">{r.observation || '—'}</td>
@@ -2335,15 +2366,26 @@ export default function FuncionarioProfile() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="falta_injustificada">Falta Injustificada</SelectItem>
+                  <SelectItem value="atestado">Atestado Médico</SelectItem>
                   <SelectItem value="extra">Hora Extra</SelectItem>
                   <SelectItem value="banco_horas">Banco de Horas</SelectItem>
-                  <SelectItem value="falta_injustificada">Falta Injustificada</SelectItem>
-                  <SelectItem value="falta_justificada">Falta Justificada</SelectItem>
                   <SelectItem value="abono">Abono</SelectItem>
-                  <SelectItem value="presente">Presença Normal</SelectItem>
+                  <SelectItem value="ajuste_ponto">Ajuste de Ponto</SelectItem>
                 </SelectContent>
               </Select>
             </div>
+            {pontoForm.status === 'atestado' && (
+              <div className="space-y-1">
+                <Label className="text-xs">Dias de Afastamento</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={pontoForm.dias_afastamento}
+                  onChange={(e) => setPontoForm({ ...pontoForm, dias_afastamento: e.target.value })}
+                />
+              </div>
+            )}
             <div className="space-y-1">
               <Label className="text-xs">Observação / Turno / Motivo</Label>
               <FastInput
