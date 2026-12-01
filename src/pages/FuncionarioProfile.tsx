@@ -27,8 +27,9 @@ import {
   Award,
   Layers,
   User,
+  Eye,
 } from 'lucide-react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { FastInput } from '@/components/ui/fast-input';
 import { Label } from '@/components/ui/label';
@@ -89,7 +90,15 @@ interface AttendanceRecord {
   crm?: string | null;
   dias_afastamento?: number | null;
   observation: string | null;
+  created_at?: string;
+  launched_by_name?: string | null;
 }
+
+type TimelineDetailItem =
+  | { kind: 'ponto'; record: AttendanceRecord }
+  | { kind: 'atestado'; record: AttendanceRecord }
+  | { kind: 'warning'; record: WarningRecord }
+  | { kind: 'ssma'; record: EventRecord };
 
 interface VacationInfo {
   id: string;
@@ -391,8 +400,12 @@ export default function FuncionarioProfile() {
     polivalencia: '',
   });
 
+  // Detalhes do Histórico Recente
+  const [detailItem, setDetailItem] = useState<TimelineDetailItem | null>(null);
+
   // Ponto Modal
   const [pontoDialogOpen, setPontoDialogOpen] = useState(false);
+  const [editingPontoId, setEditingPontoId] = useState<string | null>(null);
   const [savingPonto, setSavingPonto] = useState(false);
   const [pontoFilter, setPontoFilter] = useState('TODOS');
   const [pontoForm, setPontoForm] = useState({
@@ -405,6 +418,7 @@ export default function FuncionarioProfile() {
 
   // Warning Modal
   const [warningDialogOpen, setWarningDialogOpen] = useState(false);
+  const [editingWarningId, setEditingWarningId] = useState<string | null>(null);
   const [savingWarning, setSavingWarning] = useState(false);
   const [warningForm, setWarningForm] = useState({
     date: new Date().toISOString().slice(0, 10),
@@ -430,6 +444,7 @@ export default function FuncionarioProfile() {
 
   // Atestado Modal
   const [atestadoDialogOpen, setAtestadoDialogOpen] = useState(false);
+  const [editingAtestadoId, setEditingAtestadoId] = useState<string | null>(null);
   const [savingAtestado, setSavingAtestado] = useState(false);
   const [atestadoForm, setAtestadoForm] = useState({
     date: new Date().toISOString().slice(0, 10),
@@ -621,7 +636,15 @@ export default function FuncionarioProfile() {
 
   // Unified timeline for Overview tab
   const recentTimeline = useMemo(() => {
-    const items: { id: string; date: string; category: string; title: string; subtitle: string; badgeClass: string }[] = [];
+    const items: {
+      id: string;
+      date: string;
+      category: string;
+      title: string;
+      subtitle: string;
+      badgeClass: string;
+      detail: TimelineDetailItem;
+    }[] = [];
 
     pontoRecords
       .filter((r) => r.status !== 'atestado')
@@ -634,6 +657,7 @@ export default function FuncionarioProfile() {
           title: PONTO_STATUS_LABELS[r.status] || r.status,
           subtitle: r.observation || 'Apontamento registrado em Controle de Ponto',
           badgeClass: PONTO_STATUS_COLORS[r.status] || 'bg-muted text-foreground',
+          detail: { kind: 'ponto', record: r },
         });
       });
 
@@ -646,6 +670,7 @@ export default function FuncionarioProfile() {
         title: `${r.status === 'afastamento' ? 'Afastamento Médico' : 'Atestado Médico'} (${dias}d)`,
         subtitle: `${r.cid ? `CID ${r.cid}` : 'Sem CID'}${r.crm ? ` • CRM ${r.crm}` : ''}${r.observation ? ` — ${r.observation}` : ''}`,
         badgeClass: 'bg-blue-500/10 text-blue-700 border-blue-500/25',
+        detail: { kind: 'atestado', record: r },
       });
     });
 
@@ -657,6 +682,7 @@ export default function FuncionarioProfile() {
         title: `Advertência: ${w.reason}`,
         subtitle: w.observation || (w.applied ? 'Aplicada formalmente' : 'Registrada'),
         badgeClass: 'bg-destructive/10 text-destructive border-destructive/25',
+        detail: { kind: 'warning', record: w },
       });
     });
 
@@ -668,6 +694,7 @@ export default function FuncionarioProfile() {
         title: ev.description || 'Ocorrência operacional SSMA',
         subtitle: [ev.location, ev.equipment, ev.plate_tag].filter(Boolean).join(' • '),
         badgeClass: 'bg-orange-500/10 text-orange-700 border-orange-500/25',
+        detail: { kind: 'ssma', record: ev },
       });
     });
 
@@ -745,6 +772,34 @@ export default function FuncionarioProfile() {
     loadData();
   }
 
+  function openCreatePontoModal() {
+    setEditingPontoId(null);
+    setPontoForm({
+      date: new Date().toISOString().slice(0, 10),
+      status: 'extra',
+      observation: '',
+      dias_afastamento: '1',
+    });
+    setPontoDialogOpen(true);
+  }
+
+  function openEditPontoModal(r: AttendanceRecord) {
+    const normalizedStatus =
+      r.status === 'falta'
+        ? 'falta_injustificada'
+        : r.status === 'presente' || r.status === 'presenca'
+        ? 'extra'
+        : r.status;
+    setEditingPontoId(r.id);
+    setPontoForm({
+      date: r.date,
+      status: normalizedStatus,
+      observation: r.observation || '',
+      dias_afastamento: String(Math.max(1, Number(r.dias_afastamento || 1))),
+    });
+    setPontoDialogOpen(true);
+  }
+
   async function handleCreatePonto() {
     if (!func || !pontoForm.date) return;
     setSavingPonto(true);
@@ -759,26 +814,34 @@ export default function FuncionarioProfile() {
       date: pontoForm.date,
       status: pontoForm.status,
       observation: pontoForm.observation.trim(),
+      dias_afastamento:
+        pontoForm.status === 'atestado'
+          ? Math.max(1, parseInt(pontoForm.dias_afastamento || '1', 10) || 1)
+          : null,
     };
-    if (pontoForm.status === 'atestado') {
-      payload.dias_afastamento = Math.max(1, parseInt(pontoForm.dias_afastamento || '1', 10) || 1);
-    }
 
-    const { error } = await supabase.from('daily_attendance').upsert(
-      payload,
-      { onConflict: 'employee_id,date' }
-    );
+    const { error } = editingPontoId
+      ? await supabase.from('daily_attendance').update(payload).eq('id', editingPontoId)
+      : await supabase.from('daily_attendance').upsert(payload, { onConflict: 'employee_id,date' });
+
     setSavingPonto(false);
     if (error) {
-      toast.error(`Erro ao registrar ponto: ${error.message}`);
+      if (error.code === '23505') {
+        toast.error('Já existe outro apontamento registrado para este colaborador nesta data.');
+      } else {
+        toast.error(`Erro ao salvar ponto: ${error.message}`);
+      }
       return;
     }
     toast.success(
-      pontoForm.status === 'atestado'
+      editingPontoId
+        ? 'Apontamento atualizado com sucesso!'
+        : pontoForm.status === 'atestado'
         ? 'Atestado médico salvo e sincronizado com Ponto & Atestados!'
         : 'Apontamento salvo no histórico do colaborador!'
     );
     setPontoDialogOpen(false);
+    setEditingPontoId(null);
     setPontoForm({ date: new Date().toISOString().slice(0, 10), status: 'extra', observation: '', dias_afastamento: '1' });
     loadData();
   }
@@ -795,26 +858,47 @@ export default function FuncionarioProfile() {
     loadData();
   }
 
+  function openCreateWarningModal() {
+    setEditingWarningId(null);
+    setWarningForm({ date: new Date().toISOString().slice(0, 10), reason: '', applied: true, observation: '' });
+    setWarningDialogOpen(true);
+  }
+
+  function openEditWarningModal(w: WarningRecord) {
+    setEditingWarningId(w.id);
+    setWarningForm({
+      date: w.date,
+      reason: w.reason,
+      applied: w.applied,
+      observation: w.observation || '',
+    });
+    setWarningDialogOpen(true);
+  }
+
   async function handleCreateWarning() {
     if (!func || !warningForm.reason.trim()) {
       toast.error('Informe o motivo da advertência');
       return;
     }
     setSavingWarning(true);
-    const { error } = await supabase.from('employee_warnings').insert({
+    const payload = {
       employee_id: func.id,
       date: warningForm.date,
       reason: warningForm.reason.trim(),
       applied: warningForm.applied,
       observation: warningForm.observation.trim(),
-    });
+    };
+    const { error } = editingWarningId
+      ? await supabase.from('employee_warnings').update(payload).eq('id', editingWarningId)
+      : await supabase.from('employee_warnings').insert(payload);
     setSavingWarning(false);
     if (error) {
       toast.error(`Erro ao salvar advertência: ${error.message}`);
       return;
     }
-    toast.success('Advertência registrada!');
+    toast.success(editingWarningId ? 'Advertência atualizada!' : 'Advertência registrada!');
     setWarningDialogOpen(false);
+    setEditingWarningId(null);
     setWarningForm({ date: new Date().toISOString().slice(0, 10), reason: '', applied: true, observation: '' });
     loadData();
   }
@@ -904,28 +988,59 @@ export default function FuncionarioProfile() {
     loadData();
   }
 
+  function openCreateAtestadoModal() {
+    setEditingAtestadoId(null);
+    setAtestadoForm({
+      date: new Date().toISOString().slice(0, 10),
+      status: 'atestado',
+      dias_afastamento: 1,
+      cid: '',
+      crm: '',
+      observation: '',
+    });
+    setAtestadoDialogOpen(true);
+  }
+
+  function openEditAtestadoModal(r: AttendanceRecord) {
+    setEditingAtestadoId(r.id);
+    setAtestadoForm({
+      date: r.date,
+      status: r.status === 'afastamento' ? 'afastamento' : 'atestado',
+      dias_afastamento: Math.max(1, Number(r.dias_afastamento || 1)),
+      cid: r.cid || '',
+      crm: r.crm || '',
+      observation: r.observation || '',
+    });
+    setAtestadoDialogOpen(true);
+  }
+
   async function handleCreateAtestado() {
     if (!func || !atestadoForm.date) return;
     setSavingAtestado(true);
-    const { error } = await supabase.from('daily_attendance').upsert(
-      {
-        employee_id: func.id,
-        date: atestadoForm.date,
-        status: atestadoForm.status,
-        dias_afastamento: Math.max(1, Number(atestadoForm.dias_afastamento || 1)),
-        cid: atestadoForm.cid.trim().toUpperCase(),
-        crm: atestadoForm.crm.trim().toUpperCase(),
-        observation: atestadoForm.observation.trim(),
-      } as never,
-      { onConflict: 'employee_id,date' }
-    );
+    const payload = {
+      employee_id: func.id,
+      date: atestadoForm.date,
+      status: atestadoForm.status,
+      dias_afastamento: Math.max(1, Number(atestadoForm.dias_afastamento || 1)),
+      cid: atestadoForm.cid.trim().toUpperCase(),
+      crm: atestadoForm.crm.trim().toUpperCase(),
+      observation: atestadoForm.observation.trim(),
+    };
+    const { error } = editingAtestadoId
+      ? await supabase.from('daily_attendance').update(payload as never).eq('id', editingAtestadoId)
+      : await supabase.from('daily_attendance').upsert(payload as never, { onConflict: 'employee_id,date' });
     setSavingAtestado(false);
     if (error) {
-      toast.error(`Erro ao registrar atestado: ${error.message}`);
+      if (error.code === '23505') {
+        toast.error('Já existe outro registro para este colaborador nesta data.');
+      } else {
+        toast.error(`Erro ao salvar atestado: ${error.message}`);
+      }
       return;
     }
-    toast.success('Atestado médico registrado com sucesso!');
+    toast.success(editingAtestadoId ? 'Atestado médico atualizado!' : 'Atestado médico registrado com sucesso!');
     setAtestadoDialogOpen(false);
+    setEditingAtestadoId(null);
     setAtestadoForm({
       date: new Date().toISOString().slice(0, 10),
       status: 'atestado',
@@ -1241,9 +1356,11 @@ export default function FuncionarioProfile() {
 
   const canEditColab = canEdit('colaboradores');
   const canCreatePonto = canCreate('ponto');
+  const canEditPonto = canEdit('ponto') || canCreatePonto;
   const canDeletePonto = canDelete('ponto');
   const canEditFerias = canEdit('ferias') || canCreate('ferias');
   const canCreateAtestado = canCreate('atestados');
+  const canEditAtestado = canEdit('atestados') || canCreateAtestado;
   const canDeleteAtestado = canDelete('atestados');
 
   return (
@@ -1652,16 +1769,16 @@ export default function FuncionarioProfile() {
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div>
                   <h3 className="font-bold text-sm uppercase tracking-wider text-primary">Histórico Recente do Colaborador</h3>
-                  <p className="text-xs text-muted-foreground">Últimos apontamentos de ponto, atestados, advertências e SSMA</p>
+                  <p className="text-xs text-muted-foreground">Últimos apontamentos de ponto, atestados, advertências e SSMA — clique em um item para ver, editar ou excluir</p>
                 </div>
                 <div className="flex gap-1.5">
                   {canCreatePonto && (
-                    <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setPontoDialogOpen(true)}>
+                    <Button size="sm" variant="outline" className="h-8 text-xs" onClick={openCreatePontoModal}>
                       <Plus className="w-3.5 h-3.5 mr-1" /> Ponto / Extra
                     </Button>
                   )}
                   {canCreateAtestado && (
-                    <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setAtestadoDialogOpen(true)}>
+                    <Button size="sm" variant="outline" className="h-8 text-xs" onClick={openCreateAtestadoModal}>
                       <Plus className="w-3.5 h-3.5 mr-1" /> Atestado
                     </Button>
                   )}
@@ -1674,23 +1791,102 @@ export default function FuncionarioProfile() {
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {recentTimeline.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-start justify-between gap-3 p-3 rounded-xl bg-muted/30 border border-border/50"
-                    >
-                      <div className="space-y-0.5 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${item.badgeClass}`}>
-                            {item.category}
-                          </span>
-                          <span className="font-semibold text-sm text-foreground">{item.title}</span>
+                  {recentTimeline.map((item) => {
+                    const editable =
+                      (item.detail.kind === 'ponto' && canEditPonto) ||
+                      (item.detail.kind === 'atestado' && canEditAtestado) ||
+                      (item.detail.kind === 'warning' && canEditPonto);
+                    const deletable =
+                      (item.detail.kind === 'ponto' && canDeletePonto) ||
+                      (item.detail.kind === 'atestado' && canDeleteAtestado) ||
+                      (item.detail.kind === 'warning' && canDeletePonto);
+
+                    const handleQuickEdit = (e: React.MouseEvent) => {
+                      e.stopPropagation();
+                      if (item.detail.kind === 'ponto') openEditPontoModal(item.detail.record);
+                      else if (item.detail.kind === 'atestado') openEditAtestadoModal(item.detail.record);
+                      else if (item.detail.kind === 'warning') openEditWarningModal(item.detail.record);
+                    };
+
+                    const handleQuickDelete = (e: React.MouseEvent) => {
+                      e.stopPropagation();
+                      if (item.detail.kind === 'ponto' || item.detail.kind === 'atestado') {
+                        setDeleteAttendanceId(item.detail.record.id);
+                      } else if (item.detail.kind === 'warning') {
+                        setDeleteWarningId(item.detail.record.id);
+                      }
+                    };
+
+                    return (
+                      <div
+                        key={item.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setDetailItem(item.detail)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setDetailItem(item.detail);
+                          }
+                        }}
+                        className="group flex items-start justify-between gap-3 p-3 rounded-xl bg-muted/30 border border-border/50 cursor-pointer hover:bg-muted/60 hover:border-primary/40 transition-all text-left"
+                      >
+                        <div className="space-y-0.5 min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${item.badgeClass}`}>
+                              {item.category}
+                            </span>
+                            <span className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors">
+                              {item.title}
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>
                         </div>
-                        <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-xs font-mono text-muted-foreground whitespace-nowrap mr-1">
+                            {fmtDate(item.date)}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-primary"
+                            title="Visualizar detalhes"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDetailItem(item.detail);
+                            }}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </Button>
+                          {editable && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-muted-foreground hover:text-primary"
+                              title="Editar apontamento"
+                              onClick={handleQuickEdit}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                          {deletable && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                              title="Excluir apontamento"
+                              onClick={handleQuickDelete}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
-                      <span className="text-xs font-mono text-muted-foreground whitespace-nowrap">{fmtDate(item.date)}</span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1751,10 +1947,10 @@ export default function FuncionarioProfile() {
                 </Select>
                 {canCreatePonto && (
                   <>
-                    <Button size="sm" variant="outline" onClick={() => setWarningDialogOpen(true)}>
+                    <Button size="sm" variant="outline" onClick={openCreateWarningModal}>
                       <AlertTriangle className="w-3.5 h-3.5 mr-1.5 text-destructive" /> Registrar Advertência
                     </Button>
-                    <Button size="sm" onClick={() => setPontoDialogOpen(true)}>
+                    <Button size="sm" onClick={openCreatePontoModal}>
                       <Plus className="w-3.5 h-3.5 mr-1.5" /> Lançar Ponto / Extra
                     </Button>
                   </>
@@ -1774,12 +1970,16 @@ export default function FuncionarioProfile() {
                       <th className="py-2.5 px-3">Data</th>
                       <th className="py-2.5 px-3">Tipo</th>
                       <th className="py-2.5 px-3">Observação / Justificativa</th>
-                      {canDeletePonto && <th className="py-2.5 px-3 text-right">Ações</th>}
+                      <th className="py-2.5 px-3 text-right">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50">
                     {filteredPontoRecords.map((r) => (
-                      <tr key={r.id} className="hover:bg-muted/30">
+                      <tr
+                        key={r.id}
+                        className="hover:bg-muted/30 cursor-pointer"
+                        onClick={() => setDetailItem({ kind: r.status === 'atestado' ? 'atestado' : 'ponto', record: r })}
+                      >
                         <td className="py-2.5 px-3 font-mono text-xs">{fmtDate(r.date)}</td>
                         <td className="py-2.5 px-3">
                           <span
@@ -1792,18 +1992,51 @@ export default function FuncionarioProfile() {
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-xs text-muted-foreground">{r.observation || '—'}</td>
-                        {canDeletePonto && (
-                          <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
                             <Button
                               variant="ghost"
                               size="icon"
-                              className="h-7 w-7 text-destructive hover:text-destructive"
-                              onClick={() => setDeleteAttendanceId(r.id)}
+                              className="h-7 w-7 text-muted-foreground hover:text-primary"
+                              title="Ver detalhes"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDetailItem({ kind: r.status === 'atestado' ? 'atestado' : 'ponto', record: r });
+                              }}
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Eye className="w-3.5 h-3.5" />
                             </Button>
-                          </td>
-                        )}
+                            {canEditPonto && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 text-muted-foreground hover:text-primary"
+                                title="Editar apontamento"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (r.status === 'atestado') openEditAtestadoModal(r);
+                                  else openEditPontoModal(r);
+                                }}
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </Button>
+                            )}
+                            {canDeletePonto && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 text-destructive hover:text-destructive"
+                                title="Excluir apontamento"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteAttendanceId(r.id);
+                                }}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1824,7 +2057,8 @@ export default function FuncionarioProfile() {
                 {warnings.map((w) => (
                   <div
                     key={w.id}
-                    className="flex items-center justify-between gap-3 p-3 rounded-lg bg-destructive/5 border border-destructive/20"
+                    className="flex items-center justify-between gap-3 p-3 rounded-lg bg-destructive/5 border border-destructive/20 cursor-pointer hover:bg-destructive/10 transition-colors"
+                    onClick={() => setDetailItem({ kind: 'warning', record: w })}
                   >
                     <div>
                       <div className="flex items-center gap-2">
@@ -1836,16 +2070,48 @@ export default function FuncionarioProfile() {
                       </div>
                       {w.observation && <p className="text-xs text-muted-foreground mt-0.5">{w.observation}</p>}
                     </div>
-                    {canDeletePonto && (
+                    <div className="inline-flex items-center gap-1 shrink-0">
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-7 w-7 text-destructive"
-                        onClick={() => setDeleteWarningId(w.id)}
+                        className="h-7 w-7 text-muted-foreground hover:text-primary"
+                        title="Ver detalhes"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDetailItem({ kind: 'warning', record: w });
+                        }}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Eye className="w-3.5 h-3.5" />
                       </Button>
-                    )}
+                      {canEditPonto && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 text-muted-foreground hover:text-primary"
+                          title="Editar advertência"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditWarningModal(w);
+                          }}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                      {canDeletePonto && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 text-destructive"
+                          title="Excluir advertência"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteWarningId(w.id);
+                          }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1999,7 +2265,7 @@ export default function FuncionarioProfile() {
                 </p>
               </div>
               {canCreateAtestado && (
-                <Button size="sm" onClick={() => setAtestadoDialogOpen(true)}>
+                <Button size="sm" onClick={openCreateAtestadoModal}>
                   <Plus className="w-3.5 h-3.5 mr-1.5" /> Lançar Atestado
                 </Button>
               )}
@@ -2021,7 +2287,7 @@ export default function FuncionarioProfile() {
                       <th className="py-2.5 px-3">CID</th>
                       <th className="py-2.5 px-3">CRM</th>
                       <th className="py-2.5 px-3">Observação</th>
-                      {canDeleteAtestado && <th className="py-2.5 px-3 text-right">Ações</th>}
+                      <th className="py-2.5 px-3 text-right">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50">
@@ -2029,7 +2295,11 @@ export default function FuncionarioProfile() {
                       const dias = Math.max(1, Number(r.dias_afastamento || 1));
                       const retorno = calcDataRetorno(r.date, dias);
                       return (
-                        <tr key={r.id} className="hover:bg-muted/30">
+                        <tr
+                          key={r.id}
+                          className="hover:bg-muted/30 cursor-pointer"
+                          onClick={() => setDetailItem({ kind: 'atestado', record: r })}
+                        >
                           <td className="py-2.5 px-3 font-mono text-xs">{fmtDate(r.date)}</td>
                           <td className="py-2.5 px-3">
                             <Badge variant={r.status === 'afastamento' ? 'destructive' : 'secondary'} className="text-xs">
@@ -2041,18 +2311,50 @@ export default function FuncionarioProfile() {
                           <td className="py-2.5 px-3 font-mono text-xs">{r.cid || '—'}</td>
                           <td className="py-2.5 px-3 font-mono text-xs">{r.crm || '—'}</td>
                           <td className="py-2.5 px-3 text-xs text-muted-foreground">{r.observation || '—'}</td>
-                          {canDeleteAtestado && (
-                            <td className="py-2.5 px-3 text-right">
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-7 w-7 text-destructive"
-                                onClick={() => setDeleteAttendanceId(r.id)}
+                                className="h-7 w-7 text-muted-foreground hover:text-primary"
+                                title="Ver detalhes"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDetailItem({ kind: 'atestado', record: r });
+                                }}
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Eye className="w-3.5 h-3.5" />
                               </Button>
-                            </td>
-                          )}
+                              {canEditAtestado && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-muted-foreground hover:text-primary"
+                                  title="Editar atestado"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEditAtestadoModal(r);
+                                  }}
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
+                              {canDeleteAtestado && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-destructive"
+                                  title="Excluir atestado"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setDeleteAttendanceId(r.id);
+                                  }}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </td>
                         </tr>
                       );
                     })}
@@ -2348,11 +2650,17 @@ export default function FuncionarioProfile() {
         </DialogContent>
       </Dialog>
 
-      {/* DIALOG 2: LANÇAR PONTO / EXTRA / BANCO */}
-      <Dialog open={pontoDialogOpen} onOpenChange={setPontoDialogOpen}>
+      {/* DIALOG 2: LANÇAR / EDITAR PONTO / EXTRA / BANCO */}
+      <Dialog
+        open={pontoDialogOpen}
+        onOpenChange={(open) => {
+          setPontoDialogOpen(open);
+          if (!open) setEditingPontoId(null);
+        }}
+      >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Lançar Ponto — {func.nome}</DialogTitle>
+            <DialogTitle>{editingPontoId ? 'Editar Apontamento' : 'Lançar Ponto'} — {func.nome}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3.5 pt-2">
             <div className="space-y-1">
@@ -2372,6 +2680,9 @@ export default function FuncionarioProfile() {
                   <SelectItem value="banco_horas">Banco de Horas</SelectItem>
                   <SelectItem value="abono">Abono</SelectItem>
                   <SelectItem value="ajuste_ponto">Ajuste de Ponto</SelectItem>
+                  {editingPontoId && pontoForm.status === 'falta_justificada' && (
+                    <SelectItem value="falta_justificada">Falta Justificada (Legado)</SelectItem>
+                  )}
                 </SelectContent>
               </Select>
             </div>
@@ -2395,17 +2706,24 @@ export default function FuncionarioProfile() {
               />
             </div>
             <Button className="w-full" onClick={handleCreatePonto} disabled={savingPonto}>
-              {savingPonto && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Salvar Apontamento
+              {savingPonto && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              {editingPontoId ? 'Salvar Alterações' : 'Salvar Apontamento'}
             </Button>
           </div>
         </DialogContent>
       </Dialog>
 
-      {/* DIALOG 3: REGISTRAR ADVERTÊNCIA */}
-      <Dialog open={warningDialogOpen} onOpenChange={setWarningDialogOpen}>
+      {/* DIALOG 3: REGISTRAR / EDITAR ADVERTÊNCIA */}
+      <Dialog
+        open={warningDialogOpen}
+        onOpenChange={(open) => {
+          setWarningDialogOpen(open);
+          if (!open) setEditingWarningId(null);
+        }}
+      >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Registrar Advertência — {func.nome}</DialogTitle>
+            <DialogTitle>{editingWarningId ? 'Editar Advertência' : 'Registrar Advertência'} — {func.nome}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3.5 pt-2">
             <div className="space-y-1">
@@ -2554,11 +2872,17 @@ export default function FuncionarioProfile() {
         </DialogContent>
       </Dialog>
 
-      {/* DIALOG 5: LANÇAR ATESTADO / AFASTAMENTO */}
-      <Dialog open={atestadoDialogOpen} onOpenChange={setAtestadoDialogOpen}>
+      {/* DIALOG 5: LANÇAR / EDITAR ATESTADO / AFASTAMENTO */}
+      <Dialog
+        open={atestadoDialogOpen}
+        onOpenChange={(open) => {
+          setAtestadoDialogOpen(open);
+          if (!open) setEditingAtestadoId(null);
+        }}
+      >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Lançar Atestado Médico — {func.nome}</DialogTitle>
+            <DialogTitle>{editingAtestadoId ? 'Editar Atestado Médico' : 'Lançar Atestado Médico'} — {func.nome}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3.5 pt-2">
             <div className="grid grid-cols-2 gap-3">
@@ -2625,7 +2949,8 @@ export default function FuncionarioProfile() {
               />
             </div>
             <Button className="w-full" onClick={handleCreateAtestado} disabled={savingAtestado}>
-              {savingAtestado && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Salvar Atestado
+              {savingAtestado && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              {editingAtestadoId ? 'Salvar Alterações' : 'Salvar Atestado'}
             </Button>
           </div>
         </DialogContent>
@@ -2702,6 +3027,248 @@ export default function FuncionarioProfile() {
               {savingTrein && <Loader2 className="w-4 h-4 mr-2 animate-spin" />} Salvar Habilitações & RACs
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* DIALOG 7: DETALHES DO APONTAMENTO / HISTÓRICO */}
+      <Dialog open={!!detailItem} onOpenChange={(o) => !o && setDetailItem(null)}>
+        <DialogContent className="max-w-lg">
+          {detailItem && (() => {
+            const isPonto = detailItem.kind === 'ponto';
+            const isAtestado = detailItem.kind === 'atestado';
+            const isWarning = detailItem.kind === 'warning';
+            const isSsma = detailItem.kind === 'ssma';
+
+            const canEditCurrent =
+              (isPonto && canEditPonto) || (isAtestado && canEditAtestado) || (isWarning && canEditPonto);
+            const canDeleteCurrent =
+              (isPonto && canDeletePonto) || (isAtestado && canDeleteAtestado) || (isWarning && canDeletePonto);
+
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2 flex-wrap">
+                    {isPonto && (
+                      <>
+                        <Clock className="w-4 h-4 text-primary" />
+                        <span>{PONTO_STATUS_LABELS[detailItem.record.status] || detailItem.record.status}</span>
+                      </>
+                    )}
+                    {isAtestado && (
+                      <>
+                        <Stethoscope className="w-4 h-4 text-sky-600" />
+                        <span>
+                          {detailItem.record.status === 'afastamento' ? 'Afastamento Médico' : 'Atestado Médico'}
+                        </span>
+                      </>
+                    )}
+                    {isWarning && (
+                      <>
+                        <AlertTriangle className="w-4 h-4 text-destructive" />
+                        <span>Advertência Disciplinar</span>
+                      </>
+                    )}
+                    {isSsma && (
+                      <>
+                        <ShieldAlert className="w-4 h-4 text-orange-600" />
+                        <span>Ocorrência Operacional / SSMA</span>
+                      </>
+                    )}
+                  </DialogTitle>
+                  <DialogDescription>
+                    Colaborador: <strong>{func.nome}</strong>
+                  </DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-3 pt-1 text-sm">
+                  {(isPonto || isAtestado) && (
+                    <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-muted/40 border border-border/60">
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Data</span>
+                        <strong className="font-mono">{fmtDate(detailItem.record.date)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Tipo</span>
+                        <span
+                          className={`inline-flex text-xs font-semibold px-2.5 py-0.5 rounded-full border mt-0.5 ${
+                            PONTO_STATUS_COLORS[detailItem.record.status] || 'bg-muted text-foreground'
+                          }`}
+                        >
+                          {PONTO_STATUS_LABELS[detailItem.record.status] || detailItem.record.status}
+                        </span>
+                      </div>
+                      {isAtestado && (
+                        <>
+                          <div>
+                            <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">
+                              Dias de Afastamento
+                            </span>
+                            <strong>{Math.max(1, Number(detailItem.record.dias_afastamento || 1))} dia(s)</strong>
+                          </div>
+                          <div>
+                            <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">
+                              Retorno Previsto
+                            </span>
+                            <strong className="font-mono text-primary">
+                              {fmtDate(calcDataRetorno(detailItem.record.date, detailItem.record.dias_afastamento))}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">CID</span>
+                            <span className="font-mono">{detailItem.record.cid || 'Não informado'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">CRM</span>
+                            <span className="font-mono">{detailItem.record.crm || 'Não informado'}</span>
+                          </div>
+                        </>
+                      )}
+                      {detailItem.record.launched_by_name && (
+                        <div className="col-span-2">
+                          <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">
+                            Lançado via Link Externo por
+                          </span>
+                          <strong>{detailItem.record.launched_by_name}</strong>
+                        </div>
+                      )}
+                      <div className="col-span-2">
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">
+                          Observação / Motivo
+                        </span>
+                        <p className="text-foreground whitespace-pre-wrap mt-0.5">
+                          {detailItem.record.observation || 'Nenhuma observação registrada.'}
+                        </p>
+                      </div>
+                      {detailItem.record.created_at && (
+                        <div className="col-span-2 text-[11px] text-muted-foreground border-t border-border/50 pt-2">
+                          Registrado em: {new Date(detailItem.record.created_at).toLocaleString('pt-BR')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isWarning && (
+                    <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-destructive/5 border border-destructive/20">
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Data</span>
+                        <strong className="font-mono">{fmtDate(detailItem.record.date)}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Situação</span>
+                        <Badge variant={detailItem.record.applied ? 'destructive' : 'outline'} className="mt-0.5">
+                          {detailItem.record.applied ? 'Aplicada formalmente' : 'Registrada / Pendente'}
+                        </Badge>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Motivo</span>
+                        <strong className="text-foreground">{detailItem.record.reason}</strong>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Observação</span>
+                        <p className="text-foreground whitespace-pre-wrap mt-0.5">
+                          {detailItem.record.observation || 'Nenhuma observação adicional.'}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {isSsma && (
+                    <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-orange-500/5 border border-orange-500/20">
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Data / Hora</span>
+                        <strong className="font-mono">
+                          {fmtDate((detailItem.record.event_date || '').slice(0, 10))}
+                          {detailItem.record.event_time ? ` às ${detailItem.record.event_time}` : ''}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Categoria</span>
+                        <strong>{detailItem.record.categoria_evento || 'Operacional / SSMA'}</strong>
+                      </div>
+                      <div className="col-span-2">
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Descrição</span>
+                        <p className="text-foreground whitespace-pre-wrap mt-0.5">
+                          {detailItem.record.description || '—'}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Local</span>
+                        <span>{detailItem.record.location || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Equipamento / Placa</span>
+                        <span>
+                          {[detailItem.record.equipment, detailItem.record.plate_tag].filter(Boolean).join(' • ') || '—'}
+                        </span>
+                      </div>
+                      {detailItem.record.supervisor && (
+                        <div className="col-span-2">
+                          <span className="text-[11px] uppercase tracking-wider text-muted-foreground block">Supervisor</span>
+                          <span>{detailItem.record.supervisor}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                  <div>
+                    {canDeleteCurrent && (
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        onClick={() => {
+                          const current = detailItem;
+                          setDetailItem(null);
+                          if (current.kind === 'ponto' || current.kind === 'atestado') {
+                            setDeleteAttendanceId(current.record.id);
+                          } else if (current.kind === 'warning') {
+                            setDeleteWarningId(current.record.id);
+                          }
+                        }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5 mr-1.5" /> Excluir
+                      </Button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button type="button" variant="outline" size="sm" onClick={() => setDetailItem(null)}>
+                      Fechar
+                    </Button>
+                    {isSsma && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          setDetailItem(null);
+                          navigate('/ocorrencias');
+                        }}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 mr-1.5" /> Abrir em Ocorrências
+                      </Button>
+                    )}
+                    {canEditCurrent && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          const current = detailItem;
+                          setDetailItem(null);
+                          if (current.kind === 'ponto') openEditPontoModal(current.record);
+                          else if (current.kind === 'atestado') openEditAtestadoModal(current.record);
+                          else if (current.kind === 'warning') openEditWarningModal(current.record);
+                        }}
+                      >
+                        <Pencil className="w-3.5 h-3.5 mr-1.5" /> Editar
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 
