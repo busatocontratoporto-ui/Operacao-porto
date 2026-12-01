@@ -60,6 +60,7 @@ import {
   findSeedForEmployeeName,
   recordToDpMeta,
 } from '@/lib/ferias-dominio-service';
+import { saveAttendanceRecord } from '@/lib/daily-attendance';
 
 interface Funcionario {
   id: string;
@@ -413,6 +414,8 @@ export default function FuncionarioProfile() {
     status: 'extra',
     observation: '',
     dias_afastamento: '1',
+    cid: '',
+    crm: '',
   });
   const [deleteAttendanceId, setDeleteAttendanceId] = useState<string | null>(null);
 
@@ -779,6 +782,8 @@ export default function FuncionarioProfile() {
       status: 'extra',
       observation: '',
       dias_afastamento: '1',
+      cid: '',
+      crm: '',
     });
     setPontoDialogOpen(true);
   }
@@ -796,6 +801,8 @@ export default function FuncionarioProfile() {
       status: normalizedStatus,
       observation: r.observation || '',
       dias_afastamento: String(Math.max(1, Number(r.dias_afastamento || 1))),
+      cid: r.cid || '',
+      crm: r.crm || '',
     });
     setPontoDialogOpen(true);
   }
@@ -803,13 +810,8 @@ export default function FuncionarioProfile() {
   async function handleCreatePonto() {
     if (!func || !pontoForm.date) return;
     setSavingPonto(true);
-    const payload: {
-      employee_id: string;
-      date: string;
-      status: string;
-      observation: string;
-      dias_afastamento?: number | null;
-    } = {
+    const { error, usedSchemaFallback } = await saveAttendanceRecord({
+      id: editingPontoId,
       employee_id: func.id,
       date: pontoForm.date,
       status: pontoForm.status,
@@ -818,11 +820,10 @@ export default function FuncionarioProfile() {
         pontoForm.status === 'atestado'
           ? Math.max(1, parseInt(pontoForm.dias_afastamento || '1', 10) || 1)
           : null,
-    };
-
-    const { error } = editingPontoId
-      ? await supabase.from('daily_attendance').update(payload).eq('id', editingPontoId)
-      : await supabase.from('daily_attendance').upsert(payload, { onConflict: 'employee_id,date' });
+      cid: pontoForm.status === 'atestado' ? pontoForm.cid : null,
+      crm: pontoForm.status === 'atestado' ? pontoForm.crm : null,
+      mode: editingPontoId ? 'update' : 'upsert',
+    });
 
     setSavingPonto(false);
     if (error) {
@@ -833,16 +834,27 @@ export default function FuncionarioProfile() {
       }
       return;
     }
-    toast.success(
-      editingPontoId
-        ? 'Apontamento atualizado com sucesso!'
-        : pontoForm.status === 'atestado'
-        ? 'Atestado médico salvo e sincronizado com Ponto & Atestados!'
-        : 'Apontamento salvo no histórico do colaborador!'
-    );
+    if (usedSchemaFallback) {
+      toast.warning('Salvo na observação! Execute a migration SQL no Supabase para habilitar as colunas CID/CRM/Dias.');
+    } else {
+      toast.success(
+        editingPontoId
+          ? 'Apontamento atualizado com sucesso!'
+          : pontoForm.status === 'atestado'
+          ? 'Atestado médico salvo e sincronizado com Ponto & Atestados!'
+          : 'Apontamento salvo no histórico do colaborador!'
+      );
+    }
     setPontoDialogOpen(false);
     setEditingPontoId(null);
-    setPontoForm({ date: new Date().toISOString().slice(0, 10), status: 'extra', observation: '', dias_afastamento: '1' });
+    setPontoForm({
+      date: new Date().toISOString().slice(0, 10),
+      status: 'extra',
+      observation: '',
+      dias_afastamento: '1',
+      cid: '',
+      crm: '',
+    });
     loadData();
   }
 
@@ -1017,18 +1029,17 @@ export default function FuncionarioProfile() {
   async function handleCreateAtestado() {
     if (!func || !atestadoForm.date) return;
     setSavingAtestado(true);
-    const payload = {
+    const { error, usedSchemaFallback } = await saveAttendanceRecord({
+      id: editingAtestadoId,
       employee_id: func.id,
       date: atestadoForm.date,
       status: atestadoForm.status,
       dias_afastamento: Math.max(1, Number(atestadoForm.dias_afastamento || 1)),
-      cid: atestadoForm.cid.trim().toUpperCase(),
-      crm: atestadoForm.crm.trim().toUpperCase(),
+      cid: atestadoForm.cid,
+      crm: atestadoForm.crm,
       observation: atestadoForm.observation.trim(),
-    };
-    const { error } = editingAtestadoId
-      ? await supabase.from('daily_attendance').update(payload as never).eq('id', editingAtestadoId)
-      : await supabase.from('daily_attendance').upsert(payload as never, { onConflict: 'employee_id,date' });
+      mode: editingAtestadoId ? 'update' : 'upsert',
+    });
     setSavingAtestado(false);
     if (error) {
       if (error.code === '23505') {
@@ -1038,7 +1049,11 @@ export default function FuncionarioProfile() {
       }
       return;
     }
-    toast.success(editingAtestadoId ? 'Atestado médico atualizado!' : 'Atestado médico registrado com sucesso!');
+    if (usedSchemaFallback) {
+      toast.warning('Atestado salvo na observação! Execute a migration SQL no Supabase para habilitar as colunas CID/CRM/Dias.');
+    } else {
+      toast.success(editingAtestadoId ? 'Atestado médico atualizado!' : 'Atestado médico registrado com sucesso!');
+    }
     setAtestadoDialogOpen(false);
     setEditingAtestadoId(null);
     setAtestadoForm({
@@ -2687,22 +2702,56 @@ export default function FuncionarioProfile() {
               </Select>
             </div>
             {pontoForm.status === 'atestado' && (
-              <div className="space-y-1">
-                <Label className="text-xs">Dias de Afastamento</Label>
-                <Input
-                  type="number"
-                  min={1}
-                  value={pontoForm.dias_afastamento}
-                  onChange={(e) => setPontoForm({ ...pontoForm, dias_afastamento: e.target.value })}
-                />
-              </div>
+              <>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Nº de Dias *</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={pontoForm.dias_afastamento}
+                      onChange={(e) => setPontoForm({ ...pontoForm, dias_afastamento: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">CID</Label>
+                    <FastInput
+                      value={pontoForm.cid}
+                      onValueChange={(v) => setPontoForm((prev) => ({ ...prev, cid: v }))}
+                      placeholder="Ex: M54.5"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">CRM</Label>
+                    <FastInput
+                      value={pontoForm.crm}
+                      onValueChange={(v) => setPontoForm((prev) => ({ ...prev, crm: v }))}
+                      placeholder="Ex: 12345-ES"
+                    />
+                  </div>
+                </div>
+                {pontoForm.date && parseInt(pontoForm.dias_afastamento || '1', 10) > 0 && (
+                  <div className="bg-blue-500/10 border border-blue-500/25 rounded-lg p-2.5 text-xs text-blue-700 flex items-center justify-between">
+                    <span className="font-semibold uppercase tracking-wider">Previsão de Retorno ao Trabalho:</span>
+                    <strong className="text-sm">
+                      {fmtDate(calcDataRetorno(pontoForm.date, parseInt(pontoForm.dias_afastamento || '1', 10) || 1))}
+                    </strong>
+                  </div>
+                )}
+              </>
             )}
             <div className="space-y-1">
-              <Label className="text-xs">Observação / Turno / Motivo</Label>
+              <Label className="text-xs">
+                {pontoForm.status === 'atestado' ? 'Observação / Clínica' : 'Observação / Turno / Motivo'}
+              </Label>
               <FastInput
                 value={pontoForm.observation}
-                onValueChange={(v) => setPontoForm({ ...pontoForm, observation: v })}
-                placeholder="Ex: Dobrou turno na Retroescavadeira / Compensação..."
+                onValueChange={(v) => setPontoForm((prev) => ({ ...prev, observation: v }))}
+                placeholder={
+                  pontoForm.status === 'atestado'
+                    ? 'Hospital/clínica, restrições de retorno, etc.'
+                    : 'Ex: Dobrou turno na Retroescavadeira / Compensação...'
+                }
               />
             </div>
             <Button className="w-full" onClick={handleCreatePonto} disabled={savingPonto}>

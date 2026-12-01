@@ -30,6 +30,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { ColaboradorSearchSelect, ColaboradorNameSelect } from '@/components/colaboradores/ColaboradorSearchSelect';
 import { generateSecureToken } from '@/lib/security';
 import { logAudit } from '@/lib/audit';
+import { saveAttendanceRecord, calcReturnDateIso } from '@/lib/daily-attendance';
 
 interface Attendance {
   id: string;
@@ -37,6 +38,8 @@ interface Attendance {
   date: string;
   status: string;
   dias_afastamento?: number | null;
+  cid?: string | null;
+  crm?: string | null;
   observation: string;
   created_at: string;
   external_link_id?: string | null;
@@ -173,7 +176,16 @@ export default function Ponto() {
 
   const [batchDate, setBatchDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [batchRows, setBatchRows] = useState<
-    { rowId: string; employee_id: string; date: string; status: string; observation: string; dias_afastamento: string }[]
+    {
+      rowId: string;
+      employee_id: string;
+      date: string;
+      status: string;
+      observation: string;
+      dias_afastamento: string;
+      cid: string;
+      crm: string;
+    }[]
   >(() => [
     {
       rowId: 'row_init',
@@ -182,6 +194,8 @@ export default function Ponto() {
       status: 'falta_injustificada',
       observation: '',
       dias_afastamento: '1',
+      cid: '',
+      crm: '',
     },
   ]);
 
@@ -597,6 +611,7 @@ export default function Ponto() {
     }
 
     let savedCount = 0;
+    let schemaFallbackUsed = false;
     const remainingRows: typeof batchRows = [];
 
     for (const item of validRows) {
@@ -619,23 +634,20 @@ export default function Ponto() {
         }
       }
 
-      const payload: {
-        employee_id: string;
-        date: string;
-        status: string;
-        observation: string;
-        dias_afastamento?: number | null;
-      } = {
+      const { error, usedSchemaFallback } = await saveAttendanceRecord({
         employee_id: item.employee_id,
         date: item.date,
         status: statusToSave,
         observation: item.observation.trim(),
-      };
-      if (item.status === 'atestado') {
-        payload.dias_afastamento = Math.max(1, parseInt(item.dias_afastamento || '1', 10) || 1);
-      }
-
-      const { error } = await supabase.from('daily_attendance').insert(payload);
+        dias_afastamento:
+          item.status === 'atestado'
+            ? Math.max(1, parseInt(item.dias_afastamento || '1', 10) || 1)
+            : null,
+        cid: item.status === 'atestado' ? item.cid : null,
+        crm: item.status === 'atestado' ? item.crm : null,
+        mode: 'insert',
+      });
+      if (usedSchemaFallback) schemaFallbackUsed = true;
 
       if (error) {
         const empName = funcionarios.find((f) => f.id === item.employee_id)?.nome || 'Colaborador';
@@ -685,9 +697,13 @@ export default function Ponto() {
     }
 
     if (savedCount > 0) {
-      toast.success(
-        savedCount === 1 ? 'Apontamento registrado com sucesso!' : `${savedCount} apontamentos registrados com sucesso!`
-      );
+      if (schemaFallbackUsed) {
+        toast.warning('Salvo na observação! Execute a migration SQL no Supabase para habilitar as colunas CID/CRM/Dias.');
+      } else {
+        toast.success(
+          savedCount === 1 ? 'Apontamento registrado com sucesso!' : `${savedCount} apontamentos registrados com sucesso!`
+        );
+      }
       fetchAll();
     }
 
@@ -704,6 +720,8 @@ export default function Ponto() {
           status: 'falta_injustificada',
           observation: '',
           dias_afastamento: '1',
+          cid: '',
+          crm: '',
         },
       ]);
       setDialogOpen(false);
@@ -1143,6 +1161,13 @@ export default function Ponto() {
                         </td>
                         <td className="px-4 py-2.5 text-xs text-muted-foreground max-w-[280px]">
                           <div className="truncate">{a.observation || '—'}</div>
+                          {a.status === 'atestado' && (a.dias_afastamento || a.cid || a.crm) && (
+                            <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-sky-700 mt-0.5 mr-2">
+                              {a.dias_afastamento ? `Retorno: ${formatDate(calcReturnDateIso(a.date, a.dias_afastamento))}` : ''}
+                              {a.cid ? ` • CID ${a.cid}` : ''}
+                              {a.crm ? ` • CRM ${a.crm}` : ''}
+                            </span>
+                          )}
                           {a.launched_by_name && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary mt-0.5">
                               <Link2 className="w-3 h-3" /> Externo: {a.launched_by_name}
@@ -1487,6 +1512,8 @@ export default function Ponto() {
                       status: 'falta_injustificada',
                       observation: '',
                       dias_afastamento: '1',
+                      cid: '',
+                      crm: '',
                     },
                   ])
                 }
@@ -1559,27 +1586,63 @@ export default function Ponto() {
                       </Select>
                     </div>
                     {row.status === 'atestado' && (
-                      <div className="sm:col-span-3 space-y-1">
-                        <Label className="text-xs">Dias de Afastamento</Label>
-                        <Input
-                          type="number"
-                          min={1}
-                          value={row.dias_afastamento || '1'}
-                          onChange={(e) =>
-                            setBatchRows((prev) =>
-                              prev.map((r) =>
-                                r.rowId === row.rowId ? { ...r, dias_afastamento: e.target.value } : r
+                      <>
+                        <div className="sm:col-span-4 space-y-1">
+                          <Label className="text-xs">Nº de Dias *</Label>
+                          <Input
+                            type="number"
+                            min={1}
+                            value={row.dias_afastamento || '1'}
+                            onChange={(e) =>
+                              setBatchRows((prev) =>
+                                prev.map((r) =>
+                                  r.rowId === row.rowId ? { ...r, dias_afastamento: e.target.value } : r
+                                )
                               )
-                            )
-                          }
-                          className="h-10"
-                        />
-                      </div>
+                            }
+                            className="h-10"
+                          />
+                        </div>
+                        <div className="sm:col-span-4 space-y-1">
+                          <Label className="text-xs">CID</Label>
+                          <Input
+                            value={row.cid || ''}
+                            onChange={(e) =>
+                              setBatchRows((prev) =>
+                                prev.map((r) => (r.rowId === row.rowId ? { ...r, cid: e.target.value } : r))
+                              )
+                            }
+                            placeholder="Ex: M54.5"
+                            className="h-10 uppercase"
+                          />
+                        </div>
+                        <div className="sm:col-span-4 space-y-1">
+                          <Label className="text-xs">CRM</Label>
+                          <Input
+                            value={row.crm || ''}
+                            onChange={(e) =>
+                              setBatchRows((prev) =>
+                                prev.map((r) => (r.rowId === row.rowId ? { ...r, crm: e.target.value } : r))
+                              )
+                            }
+                            placeholder="Ex: 12345-ES"
+                            className="h-10 uppercase"
+                          />
+                        </div>
+                        {row.date && parseInt(row.dias_afastamento || '1', 10) > 0 && (
+                          <div className="sm:col-span-12 bg-blue-500/10 border border-blue-500/25 rounded-lg px-3 py-2 text-xs text-blue-700 flex items-center justify-between">
+                            <span className="font-semibold uppercase tracking-wider">Previsão de Retorno ao Trabalho:</span>
+                            <strong className="text-sm">
+                              {formatDate(calcReturnDateIso(row.date, parseInt(row.dias_afastamento || '1', 10) || 1))}
+                            </strong>
+                          </div>
+                        )}
+                      </>
                     )}
-                    <div className={`${row.status === 'atestado' ? 'sm:col-span-9' : 'sm:col-span-12'} space-y-1`}>
+                    <div className="sm:col-span-12 space-y-1">
                       <Label className="text-xs">
                         {row.status === 'atestado'
-                          ? 'Observação (sincronizado automaticamente com a aba Atestados)'
+                          ? 'Observação / Clínica (sincronizado automaticamente com a aba Atestados)'
                           : 'Motivo / Justificativa Individual'}
                       </Label>
                       <Input
@@ -1591,7 +1654,7 @@ export default function Ponto() {
                         }
                         placeholder={
                           row.status === 'atestado'
-                            ? 'Ex: Atestado médico entregue ao supervisor (CID/CRM opcional na aba Atestados)...'
+                            ? 'Hospital/clínica, restrições de retorno, etc.'
                             : row.status === 'ajuste_ponto'
                             ? 'Ex: Esquecimento de marcação de saída / Correção relógio de ponto...'
                             : 'Motivo específico deste colaborador...'

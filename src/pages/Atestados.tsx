@@ -23,6 +23,7 @@ import {
 import { writeExcelFile } from '@/lib/excel';
 import { usePermissions } from '@/hooks/usePermissions';
 import { ColaboradorSearchSelect } from '@/components/colaboradores/ColaboradorSearchSelect';
+import { saveAttendanceRecord } from '@/lib/daily-attendance';
 
 interface MedicalRecord {
   id: string;
@@ -217,31 +218,28 @@ export default function Atestados() {
       toast.error('Selecione o colaborador e a data inicial.');
       return;
     }
-    const payload = {
+    const { error, usedSchemaFallback } = await saveAttendanceRecord({
+      id: editingRecord?.id,
       employee_id: form.employee_id,
       date: form.date,
       status: form.status,
       dias_afastamento: Math.max(1, parseInt(form.dias_afastamento) || 1),
-      cid: form.cid.trim().toUpperCase() || null,
-      crm: form.crm.trim().toUpperCase() || null,
+      cid: form.cid,
+      crm: form.crm,
       observation: form.observation.trim(),
-    };
+      mode: editingRecord ? 'update' : 'insert',
+    });
 
-    if (editingRecord) {
-      const { error } = await supabase.from('daily_attendance').update(payload).eq('id', editingRecord.id);
-      if (error) {
-        toast.error('Erro ao atualizar atestado: ' + error.message);
-        return;
-      }
-      toast.success('Atestado atualizado com sucesso!');
+    if (error) {
+      if (error.code === '23505') toast.error('Já existe registro para este colaborador nesta data.');
+      else toast.error('Erro ao salvar atestado: ' + error.message);
+      return;
+    }
+
+    if (usedSchemaFallback) {
+      toast.warning('Atestado salvo na observação! Execute a migration SQL no Supabase para habilitar as colunas CID/CRM/Dias.');
     } else {
-      const { error } = await supabase.from('daily_attendance').insert(payload);
-      if (error) {
-        if (error.code === '23505') toast.error('Já existe registro para este colaborador nesta data.');
-        else toast.error('Erro ao lançar atestado: ' + error.message);
-        return;
-      }
-      toast.success('Atestado registrado com sucesso!');
+      toast.success(editingRecord ? 'Atestado atualizado com sucesso!' : 'Atestado registrado com sucesso!');
     }
 
     setDialogOpen(false);

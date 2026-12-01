@@ -38,6 +38,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
 import { ColaboradorSearchSelect, ColaboradorNameSelect, type ColaboradorOption } from '@/components/colaboradores/ColaboradorSearchSelect';
+import { calcReturnDateIso } from '@/lib/daily-attendance';
 
 interface ExternalLinkMeta {
   id: string;
@@ -54,6 +55,9 @@ interface ExternalLaunchRow {
   letra: string;
   date: string;
   status: string;
+  dias_afastamento?: number | null;
+  cid?: string | null;
+  crm?: string | null;
   observation: string;
   launched_by_name: string;
   created_at: string;
@@ -73,6 +77,9 @@ interface DraftEntry {
   date: string;
   status: string;
   observation: string;
+  dias_afastamento?: string;
+  cid?: string;
+  crm?: string;
   error?: string;
 }
 
@@ -211,6 +218,9 @@ function createDraftRow(defaultDate: string, employeeId = ''): DraftEntry {
     date: defaultDate,
     status: 'falta_injustificada',
     observation: '',
+    dias_afastamento: '1',
+    cid: '',
+    crm: '',
   };
 }
 
@@ -497,7 +507,12 @@ export default function LancamentoPontoExterno() {
     const failedRows: DraftEntry[] = [];
 
     for (const row of validRows) {
-      const { data, error } = await supabase.rpc('submit_external_ponto' as never, {
+      const isAtestado = row.status === 'atestado';
+      const diasNum = Math.max(1, parseInt(row.dias_afastamento || '1', 10) || 1);
+      const cleanCid = (row.cid || '').trim().toUpperCase();
+      const cleanCrm = (row.crm || '').trim().toUpperCase();
+
+      let { data, error } = await supabase.rpc('submit_external_ponto' as never, {
         p_token: token,
         p_employee_id: row.employee_id,
         p_date: row.date,
@@ -505,7 +520,27 @@ export default function LancamentoPontoExterno() {
         p_observation: row.observation.trim(),
         p_launched_by_name: finalLauncher,
         p_device_id: deviceId,
+        p_dias_afastamento: isAtestado ? diasNum : 1,
+        p_cid: isAtestado ? cleanCid || null : null,
+        p_crm: isAtestado ? cleanCrm || null : null,
       } as never);
+
+      if (error && (error.code === 'PGRST202' || error.message?.toLowerCase().includes('submit_external_ponto'))) {
+        const legacyObs = isAtestado
+          ? `[${diasNum}d${cleanCid ? ` | CID: ${cleanCid}` : ''}${cleanCrm ? ` | CRM: ${cleanCrm}` : ''}] ${row.observation.trim()}`.trim()
+          : row.observation.trim();
+        const fallback = await supabase.rpc('submit_external_ponto' as never, {
+          p_token: token,
+          p_employee_id: row.employee_id,
+          p_date: row.date,
+          p_status: row.status,
+          p_observation: legacyObs,
+          p_launched_by_name: finalLauncher,
+          p_device_id: deviceId,
+        } as never);
+        data = fallback.data;
+        error = fallback.error;
+      }
 
       if (error) {
         failedRows.push({ ...row, error: error.message });
@@ -809,10 +844,51 @@ export default function LancamentoPontoExterno() {
                     </Select>
                   </div>
 
+                  {row.status === 'atestado' && (
+                    <>
+                      <div className="space-y-1 md:col-span-4">
+                        <Label className="text-xs">Nº de Dias *</Label>
+                        <Input
+                          type="number"
+                          min={1}
+                          value={row.dias_afastamento || '1'}
+                          onChange={(e) => updateEntry(row.rowId, { dias_afastamento: e.target.value })}
+                          className="h-10"
+                        />
+                      </div>
+                      <div className="space-y-1 md:col-span-4">
+                        <Label className="text-xs">CID</Label>
+                        <Input
+                          value={row.cid || ''}
+                          onChange={(e) => updateEntry(row.rowId, { cid: e.target.value })}
+                          placeholder="Ex: M54.5"
+                          className="h-10 uppercase"
+                        />
+                      </div>
+                      <div className="space-y-1 md:col-span-4">
+                        <Label className="text-xs">CRM</Label>
+                        <Input
+                          value={row.crm || ''}
+                          onChange={(e) => updateEntry(row.rowId, { crm: e.target.value })}
+                          placeholder="Ex: 12345-ES"
+                          className="h-10 uppercase"
+                        />
+                      </div>
+                      {row.date && parseInt(row.dias_afastamento || '1', 10) > 0 && (
+                        <div className="md:col-span-12 bg-blue-500/10 border border-blue-500/25 rounded-lg px-3 py-2 text-xs text-blue-700 flex items-center justify-between">
+                          <span className="font-semibold uppercase tracking-wider">Previsão de Retorno ao Trabalho:</span>
+                          <strong className="text-sm">
+                            {formatDateBr(calcReturnDateIso(row.date, parseInt(row.dias_afastamento || '1', 10) || 1))}
+                          </strong>
+                        </div>
+                      )}
+                    </>
+                  )}
+
                   <div className="space-y-1 md:col-span-12">
                     <Label className="text-xs">
                       {row.status === 'atestado'
-                        ? 'Observação (sincronizado com Atestados — não informe CID/CRM neste link por LGPD)'
+                        ? 'Observação / Clínica (sincronizado com Controle de Atestados)'
                         : 'Motivo / Justificativa Individual deste Colaborador'}
                     </Label>
                     <Input
@@ -820,7 +896,7 @@ export default function LancamentoPontoExterno() {
                       onChange={(e) => updateEntry(row.rowId, { observation: e.target.value })}
                       placeholder={
                         row.status === 'atestado'
-                          ? 'Ex: Entregou atestado médico na portaria / Aguardando lançamento de dias pelo RH...'
+                          ? 'Hospital/clínica, restrições de retorno, etc.'
                           : row.status === 'ajuste_ponto'
                           ? 'Ex: Esquecimento de marcação de saída / Correção de horário no ponto...'
                           : 'Ex: Dobrou turno na Pipa / Falta sem aviso / Compensação autorizada / Atraso transporte...'
@@ -922,11 +998,17 @@ export default function LancamentoPontoExterno() {
                       <span className="font-bold text-sm text-foreground">{item.employee_name}</span>
                       <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${statusBadgeClass(item.status)}`}>
                         {STATUS_LABELS[item.status] || item.status}
+                        {item.status === 'atestado' && item.dias_afastamento ? ` (${item.dias_afastamento}d)` : ''}
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {item.cargo}
                       {item.letra ? ` • Letra ${item.letra}` : ''}
+                      {item.status === 'atestado' && item.dias_afastamento
+                        ? ` • Retorno: ${formatDateBr(calcReturnDateIso(item.date, item.dias_afastamento))}`
+                        : ''}
+                      {item.cid ? ` • CID ${item.cid}` : ''}
+                      {item.crm ? ` • CRM ${item.crm}` : ''}
                       {item.launched_by_name ? ` • Lançado por: ${item.launched_by_name}` : ''}
                     </p>
                     {item.observation && (

@@ -317,24 +317,33 @@ export type Database = {
       }
       daily_attendance: {
         Row: {
+          cid: string | null
           created_at: string
+          crm: string | null
           date: string
+          dias_afastamento: number | null
           employee_id: string
           id: string
           observation: string | null
           status: string
         }
         Insert: {
+          cid?: string | null
           created_at?: string
+          crm?: string | null
           date?: string
+          dias_afastamento?: number | null
           employee_id: string
           id?: string
           observation?: string | null
           status?: string
         }
         Update: {
+          cid?: string | null
           created_at?: string
+          crm?: string | null
           date?: string
+          dias_afastamento?: number | null
           employee_id?: string
           id?: string
           observation?: string | null
