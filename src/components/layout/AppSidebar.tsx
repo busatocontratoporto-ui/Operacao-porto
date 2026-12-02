@@ -5,7 +5,7 @@ import {
   Users, Shield, LogOut, AlertTriangle,
   Briefcase, FileWarning, Activity,
   Clock, Truck, Wrench, PanelLeftClose, PanelLeftOpen, FileSpreadsheet, Stethoscope, Palmtree,
-  Calculator, Gauge, ArrowLeftRight, BarChart3
+  Calculator, Gauge, ArrowLeftRight, BarChart3, Sparkles
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/contexts/AuthContext';
@@ -30,6 +30,7 @@ const navGroups: NavGroup[] = [
   {
     label: 'Gestão de Pessoas',
     items: [
+      { to: '/gestao-pessoas', icon: Sparkles, label: 'Painel de Apontamentos', key: 'gestao_pessoas' },
       { to: '/colaboradores', icon: Users, label: 'Colaboradores', key: 'colaboradores' },
       { to: '/ponto', icon: Clock, label: 'Ponto', key: 'ponto' },
       { to: '/ferias', icon: Palmtree, label: 'Férias', key: 'ferias' },

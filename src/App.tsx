@@ -19,6 +19,7 @@ import NotFound from "./pages/NotFound";
 import FuncionarioProfile from "./pages/FuncionarioProfile";
 import Eventos from "./pages/Eventos";
 import Colaboradores from "./pages/Colaboradores";
+import GestaoPessoasPainel from "./pages/GestaoPessoasPainel";
 import Ponto from "./pages/Ponto";
 import LancamentoPontoExterno from "./pages/LancamentoPontoExterno";
 import Ferias from "./pages/Ferias";
@@ -192,6 +193,7 @@ function ProtectedRoutes() {
           <Route path="/" element={<PageGuard pageKey="dashboard"><Index /></PageGuard>} />
 
           {/* Gestão de Pessoas */}
+          <Route path="/gestao-pessoas" element={<PageGuard pageKey="gestao_pessoas"><GestaoPessoasPainel /></PageGuard>} />
           <Route path="/colaboradores" element={<PageGuard pageKey="colaboradores"><Colaboradores /></PageGuard>} />
           <Route path="/cadastro" element={<Navigate to="/colaboradores" replace />} />
           <Route path="/funcionario/:id" element={<PageGuard pageKey="colaboradores"><FuncionarioProfile /></PageGuard>} />

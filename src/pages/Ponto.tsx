@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Clock, Plus, Trash2, AlertTriangle, Users, TrendingUp, Shield,
   Upload, Download, ShieldAlert, Search, X, MinusCircle, Eye, CalendarDays,
-  Link2, Copy, ExternalLink, Power, Loader2
+  Link2, Copy, ExternalLink, Power, Loader2, Sparkles
 } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import PeriodFilter, { getPortoPeriod, type PeriodRange } from '@/components/filters/PeriodFilter';
@@ -886,6 +886,14 @@ export default function Ponto() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="border-primary/40 text-primary hover:bg-primary/5"
+            onClick={() => navigate('/gestao-pessoas')}
+          >
+            <Sparkles className="w-3.5 h-3.5 mr-1.5" /> Painel Pessoas 360°
+          </Button>
           {canCreate('ponto') && (
             <>
               <input ref={pontoFileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleImportPonto} />

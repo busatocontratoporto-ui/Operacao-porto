@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 
 const PAGE_ROUTE_MAP: { key: string; path: string }[] = [
   { key: 'dashboard', path: '/' },
+  { key: 'gestao_pessoas', path: '/gestao-pessoas' },
   { key: 'colaboradores', path: '/colaboradores' },
   { key: 'ponto', path: '/ponto' },
   { key: 'ferias', path: '/ferias' },

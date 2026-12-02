@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Search, Users, Eye, Plus, Edit, Trash2, Loader2, Camera, X, FileUp, FileText, Upload, Phone, Calendar } from 'lucide-react';
+import { Search, Users, Eye, Plus, Edit, Trash2, Loader2, Camera, X, FileUp, FileText, Upload, Phone, Calendar, Sparkles } from 'lucide-react';
 import {
   parseColaboradoresWorkbook,
   normalizeCpf,
@@ -26,6 +26,7 @@ import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { usePermissions } from '@/hooks/usePermissions';
 import { HierarchyBadge } from '@/components/hierarchy/HierarchyBadge';
+import { PainelInterativoPessoas } from '@/components/pessoas/PainelInterativoPessoas';
 
 interface Funcionario {
   id: string; nome: string; email: string; departamento: string; cargo: string;
@@ -576,8 +577,11 @@ export default function Colaboradores() {
       </motion.div>
 
       <Tabs defaultValue="lista" className="w-full mt-6">
-        <TabsList className="w-full justify-start h-auto flex-wrap p-1.5 bg-muted/30 rounded-xl mb-6 border border-border">
+        <TabsList className="w-full justify-start h-auto flex-wrap p-1.5 bg-muted/30 rounded-xl mb-6 border border-border gap-1">
           <TabsTrigger value="lista" className="px-5 py-2.5 text-sm font-semibold rounded-lg data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm transition-all">Lista de Colaboradores</TabsTrigger>
+          <TabsTrigger value="painel-apontamentos" className="px-5 py-2.5 text-sm font-semibold rounded-lg data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-sm transition-all gap-1.5">
+            <Sparkles className="w-4 h-4 text-primary" /> Painel Interativo de Apontamentos
+          </TabsTrigger>
         </TabsList>
         
         <TabsContent value="lista" className="space-y-6 outline-none">
@@ -807,6 +811,10 @@ export default function Colaboradores() {
         )}
         </>
       )}
+      </TabsContent>
+
+      <TabsContent value="painel-apontamentos" className="outline-none">
+        <PainelInterativoPessoas />
       </TabsContent>
       </Tabs>
 
