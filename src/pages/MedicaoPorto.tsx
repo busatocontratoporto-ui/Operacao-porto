@@ -371,31 +371,71 @@ export default function MedicaoPorto() {
       const buf = await file.arrayBuffer();
       const res = parseMedicaoExcelBuffer(buf, cycle, mode);
 
-      if (mode === 'FULL' && res.detectedCycleKey && res.detectedCycleKey !== cycleKey) {
+      const totalImported =
+        res.importedBdCount + res.importedValeCount + res.importedMemoriaOverrides;
+      if (totalImported === 0) {
+        toast.warning(
+          mode === 'ONLY_VALE'
+            ? 'Nenhum registro do relatório BD Vale foi encontrado nesta planilha (esta planilha contém lançamentos BD Busato — use "Importar Planilha Modelo" ou "Importar Excel BD").'
+            : 'Nenhuma linha compatível encontrada na planilha selecionada. Verifique as abas BD / BD REAL / Memorial de Cálculo.',
+          { id: toastId, duration: 7000 }
+        );
+        return;
+      }
+
+      const buildSummaryMsg = (cycleLabel?: string) => {
+        const prefix = cycleLabel ? `Planilha importada em ${cycleLabel}: ` : 'Importação concluída: ';
+        if (mode === 'ONLY_BD') {
+          return `${prefix}${res.importedBdCount} lançamentos importados na aba BD!`;
+        }
+        if (mode === 'ONLY_VALE') {
+          return `${prefix}${res.importedValeCount} registros da Vale importados em BD Vale!`;
+        }
+        const parts: string[] = [];
+        if (res.importedBdCount > 0) parts.push(`${res.importedBdCount} lançamentos BD`);
+        if (res.importedValeCount > 0) parts.push(`${res.importedValeCount} registros BD Vale`);
+        if (res.importedMemoriaOverrides > 0) {
+          parts.push(`${res.importedMemoriaOverrides} equipamentos na Memória`);
+        }
+        return `${prefix}${parts.join(' • ')}!`;
+      };
+
+      const mergeQqpOverrides = (
+        base: MedicaoPortoCyclePayload['qqpOverrides'],
+        incoming: MedicaoPortoCyclePayload['qqpOverrides']
+      ) => {
+        const next = { ...base };
+        for (const [k, v] of Object.entries(incoming)) {
+          next[k] = { ...(next[k] || {}), ...v };
+        }
+        return next;
+      };
+
+      if (res.detectedCycleKey && res.detectedCycleKey !== cycleKey) {
         const targetCycleObj = getCycleByKey(res.detectedCycleKey);
         const targetExisting = await loadCycleData(res.detectedCycleKey);
         const merged: MedicaoPortoCyclePayload = {
           ...targetExisting,
           cycleKey: res.detectedCycleKey,
           lancamentos:
-            res.lancamentos.length > 0 ? res.lancamentos : targetExisting.lancamentos,
-          bdVale: res.bdVale.length > 0 ? res.bdVale : targetExisting.bdVale,
-          qqpOverrides: {
-            ...targetExisting.qqpOverrides,
-            ...res.qqpOverrides,
-          },
+            mode !== 'ONLY_VALE' && res.lancamentos.length > 0
+              ? res.lancamentos
+              : targetExisting.lancamentos,
+          bdVale:
+            mode !== 'ONLY_BD' && res.bdVale.length > 0 ? res.bdVale : targetExisting.bdVale,
+          qqpOverrides:
+            mode === 'FULL'
+              ? mergeQqpOverrides(targetExisting.qqpOverrides, res.qqpOverrides)
+              : targetExisting.qqpOverrides,
           itensComplementares:
-            res.itensComplementares.length > 0
+            mode === 'FULL' && res.itensComplementares.length > 0
               ? res.itensComplementares
               : targetExisting.itensComplementares,
         };
         await saveCycleData(merged);
         setCycleKey(res.detectedCycleKey);
         setPayload(merged);
-        toast.success(
-          `Planilha importada no ciclo ${targetCycleObj.label}: ${res.importedBdCount} linhas BD e ${res.importedValeCount} linhas BD Vale!`,
-          { id: toastId }
-        );
+        toast.success(buildSummaryMsg(targetCycleObj.label), { id: toastId });
         return;
       }
 
@@ -415,7 +455,7 @@ export default function MedicaoPorto() {
             : prev.bdVale,
         qqpOverrides:
           mode === 'FULL'
-            ? { ...prev.qqpOverrides, ...res.qqpOverrides }
+            ? mergeQqpOverrides(prev.qqpOverrides, res.qqpOverrides)
             : prev.qqpOverrides,
         itensComplementares:
           mode === 'FULL' && res.itensComplementares.length > 0
@@ -423,14 +463,7 @@ export default function MedicaoPorto() {
             : prev.itensComplementares,
       }));
 
-      toast.success(
-        mode === 'ONLY_BD'
-          ? `${res.importedBdCount} lançamentos importados na aba BD!`
-          : mode === 'ONLY_VALE'
-          ? `${res.importedValeCount} registros da Vale importados em BD Vale!`
-          : `Importação concluída: ${res.importedBdCount} linhas BD e ${res.importedValeCount} linhas BD Vale!`,
-        { id: toastId }
-      );
+      toast.success(buildSummaryMsg(), { id: toastId });
     } catch (err) {
       console.error(err);
       toast.error('Falha ao ler o arquivo Excel. Verifique o formato da planilha.', {

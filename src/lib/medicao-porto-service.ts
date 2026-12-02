@@ -1432,6 +1432,7 @@ export function parseMedicaoExcelBuffer(
     cellDates: false,
     cellNF: true,
     cellFormula: false,
+    sheetRows: 20050,
   });
 
   const is1904 = Boolean(
@@ -1449,22 +1450,71 @@ export function parseMedicaoExcelBuffer(
   const itensComplementares: MemoriaItemComplementar[] = [];
   const dateVotes = new Map<string, number>();
 
+  // Detecção por CONTEÚDO (não só pelo nome da aba):
+  // Layout BD Busato => linha 1..4 com Q="Tipo | QQP" e T="Data"
+  // (no modelo Habitual de Dezembro essa aba se chama "BD REAL" e não existe aba "BD")
+  const findBdHeaderRow = (ws: XLSX.WorkSheet | undefined): number | null => {
+    if (!ws) return null;
+    for (let hr = 1; hr <= 5; hr++) {
+      const q = String(ws[`Q${hr}`]?.v ?? '').toUpperCase();
+      const t = String(ws[`T${hr}`]?.v ?? '').toUpperCase();
+      if ((q.includes('QQP') || q.includes('TIPO')) && t.includes('DATA')) return hr;
+    }
+    return null;
+  };
+  const isBdLayout = (ws: XLSX.WorkSheet | undefined): boolean => findBdHeaderRow(ws) !== null;
+
+  // Layout relatório Vale => cabeçalho com A="OS" e (F="DATA" ou T="EQUIPAMENTO") sem layout BD Busato
+  const isValeLayout = (ws: XLSX.WorkSheet | undefined): boolean => {
+    if (!ws || isBdLayout(ws)) return false;
+    for (let hr = 1; hr <= 10; hr++) {
+      const a = String(ws[`A${hr}`]?.v ?? '').trim().toUpperCase();
+      const t = String(ws[`T${hr}`]?.v ?? '').trim().toUpperCase();
+      if (a === 'OS' || t === 'EQUIPAMENTO') return true;
+    }
+    return false;
+  };
+  const firstSheetMatching = (pred: (ws: XLSX.WorkSheet) => boolean): XLSX.WorkSheet | undefined => {
+    for (const n of wb.SheetNames) {
+      const ws = wb.Sheets[n];
+      if (ws && pred(ws)) return ws;
+    }
+    return undefined;
+  };
+
+  // Fallback para tabela simples exportada (cabeçalho na linha 1 com colunas "Tipo | QQP" / "O.S." / "Data")
+  const isSimpleExportedBd = (ws: XLSX.WorkSheet | undefined): boolean => {
+    if (!ws) return false;
+    const row1Cols: string[] = [];
+    for (let c = 0; c <= 12; c++) {
+      const val = String(ws[`${XLSX.utils.encode_col(c)}1`]?.v ?? '').trim().toUpperCase();
+      if (val) row1Cols.push(val);
+    }
+    return (
+      row1Cols.some((h) => h.includes('QQP')) &&
+      row1Cols.some((h) => h === 'DATA' || h.includes('HORA INICIAL'))
+    );
+  };
+
+  const namedBd = findSheet((n) => n === 'BD' || n === 'LANCAMENTOS' || n === 'LANÇAMENTOS');
+  const resolvedBdSheet: XLSX.WorkSheet | undefined =
+    (namedBd && (isBdLayout(namedBd) || isSimpleExportedBd(namedBd)) ? namedBd : undefined) ||
+    firstSheetMatching(isBdLayout) ||
+    firstSheetMatching(isSimpleExportedBd) ||
+    namedBd;
+
   // 1. Parse aba BD (Lançamentos)
   if (mode === 'FULL' || mode === 'ONLY_BD') {
     const bdSheet =
-      findSheet((n) => n === 'BD' || n === 'LANCAMENTOS' || n === 'LANÇAMENTOS') ||
-      (mode === 'ONLY_BD' ? wb.Sheets[wb.SheetNames[0]] : undefined);
+      resolvedBdSheet || (mode === 'ONLY_BD' ? wb.Sheets[wb.SheetNames[0]] : undefined);
 
     if (bdSheet) {
-      // Detecta se é layout oficial BD (cabeçalho na linha 2: O2=O.S, Q2=Tipo | QQP, T2=Data)
-      // ou tabela exportada simples com cabeçalho na linha 1
-      const q2 = String(bdSheet['Q2']?.v || '').toUpperCase();
-      const q1 = String(bdSheet['C1']?.v || bdSheet['Q1']?.v || '').toUpperCase();
-      const isOfficialBdLayout = q2.includes('QQP') || q2.includes('TIPO') || Boolean(bdSheet['Q3']);
+      const bdHeaderRow = findBdHeaderRow(bdSheet);
+      const q1 = String(bdSheet['C1']?.v || bdSheet['Q1']?.v || bdSheet['A1']?.v || '').toUpperCase();
 
-      if (isOfficialBdLayout) {
+      if (bdHeaderRow !== null) {
         let emptyStreak = 0;
-        for (let r = 3; r <= 20000; r++) {
+        for (let r = bdHeaderRow + 1; r <= 20000; r++) {
           const cO = bdSheet[`O${r}`];
           const cP = bdSheet[`P${r}`];
           const cQ = bdSheet[`Q${r}`];
@@ -1565,9 +1615,15 @@ export function parseMedicaoExcelBuffer(
 
   // 2. Parse aba BD Real (BD Vale)
   if (mode === 'FULL' || mode === 'ONLY_VALE') {
+    // Só aceita como BD Vale a aba que realmente tem layout do relatório da Vale
+    // (evita ler a aba "BD REAL" no layout BD Busato como se fosse relatório Vale)
+    const namedVale = findSheet((n) => n === 'BD REAL' || n === 'BD VALE' || n.includes('BD REAL'));
     const valeSheet =
-      findSheet((n) => n === 'BD REAL' || n === 'BD VALE' || n.includes('BD REAL')) ||
-      (mode === 'ONLY_VALE' ? wb.Sheets[wb.SheetNames[0]] : undefined);
+      (namedVale && namedVale !== resolvedBdSheet && isValeLayout(namedVale) ? namedVale : undefined) ||
+      firstSheetMatching((ws) => ws !== resolvedBdSheet && isValeLayout(ws) && !isBdLayout(ws)) ||
+      (mode === 'ONLY_VALE' && !isBdLayout(wb.Sheets[wb.SheetNames[0]])
+        ? wb.Sheets[wb.SheetNames[0]]
+        : undefined);
 
     if (valeSheet) {
       // Descobre linha de cabeçalho (normalmente linha 4 na aba BD Real ou linha 1 em relatório direto)
@@ -1598,6 +1654,11 @@ export function parseMedicaoExcelBuffer(
 
         const dataProg = extractCellDateIso(valeSheet[`F${r}`], is1904, targetCycle.year);
         const dataExec = extractCellDateIso(valeSheet[`Z${r}`], is1904, targetCycle.year);
+        const refValeDate = dataExec || dataProg;
+        if (refValeDate) {
+          const ck = getCycleKeyForDate(refValeDate);
+          dateVotes.set(ck, (dateVotes.get(ck) || 0) + 1);
+        }
 
         const durProgCell = valeSheet[`I${r}`] || valeSheet[`N${r}`];
         const durExecCell = valeSheet[`AC${r}`];
@@ -1665,47 +1726,102 @@ export function parseMedicaoExcelBuffer(
     }
 
     if (memSheet) {
+      // Detecta dinamicamente a linha de cabeçalho (linha 2 nos modelos Excel, linha 1 na exportação do sistema)
+      // e mapeia as colunas por nome (suporta tanto Memorial Completo quanto Memorial Habitual de 11 colunas!)
+      let memHeaderRow = 2;
+      for (const candidateRow of [2, 1, 3]) {
+        const aHdr = String(memSheet[`A${candidateRow}`]?.v ?? '').trim().toUpperCase();
+        if (aHdr.includes('FROTA') || aHdr.includes('QQP')) {
+          memHeaderRow = candidateRow;
+          break;
+        }
+      }
+
+      const findMemCol = (pred: (hdr: string) => boolean): string | null => {
+        for (let c = 0; c <= 28; c++) {
+          const col = XLSX.utils.encode_col(c);
+          const rawHdr = String(memSheet[`${col}${memHeaderRow}`]?.v ?? '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toUpperCase();
+          if (rawHdr && pred(rawHdr)) return col;
+        }
+        return null;
+      };
+
+      const colTurno = findMemCol((h) => h === 'TURNO') || 'B';
+      const colAderVale = findMemCol((h) => h.includes('ADER') && h.includes('VALE'));
+      const colValEq = findMemCol(
+        (h) => h.includes('VALOR UNIT') && h.includes('EQ') && !h.includes('REAL')
+      );
+      const colValHr = findMemCol(
+        (h) => h.includes('VALOR UNIT') && h.includes('HR') && !h.includes('REAL')
+      );
+      const colValMo = findMemCol(
+        (h) => h.includes('VALOR UNIT') && h.includes('MO') && !h.includes('REAL')
+      );
+      const colValHrCheia = findMemCol((h) => h.includes('HR CHEIA'));
+      const colValFech = findMemCol((h) => h.includes('VALOR FECHAMENTO'));
+      const colGrupo = findMemCol((h) => h.includes('GRUPO'));
+
       let curGrupo = '';
-      for (let r = 3; r <= 55; r++) {
+      for (let r = memHeaderRow + 1; r <= 65; r++) {
         const nome = String(memSheet[`A${r}`]?.v ?? '').trim();
-        const sVal = extractCellNumber(memSheet[`S${r}`]);
+        const sVal = colValFech ? extractCellNumber(memSheet[`${colValFech}${r}`]) : null;
 
         if (nome.toUpperCase().startsWith('BUSATO_')) {
-          const grpCell = String(memSheet[`W${r}`]?.v ?? '').trim();
-          if (grpCell) curGrupo = grpCell;
+          if (colGrupo) {
+            const grpCell = String(memSheet[`${colGrupo}${r}`]?.v ?? '').trim();
+            if (grpCell) curGrupo = grpCell;
+          }
 
-          const turnoRaw = String(memSheet[`B${r}`]?.v ?? '12h').trim().toLowerCase();
+          const turnoRaw = String(memSheet[`${colTurno}${r}`]?.v ?? '12h').trim().toLowerCase();
           const turno: '12h' | '24h' = turnoRaw === '24h' ? '24h' : '12h';
           const regimeDf = dfRegimeMap.get(nome.toUpperCase()) || turno;
 
-          const hVal = extractCellNumber(memSheet[`H${r}`]);
-          const kVal = extractCellNumber(memSheet[`K${r}`]);
-          const lVal = extractCellNumber(memSheet[`L${r}`]);
-          const oVal = extractCellNumber(memSheet[`O${r}`]);
-          const pVal = extractCellNumber(memSheet[`P${r}`]);
+          const hVal = colAderVale ? extractCellNumber(memSheet[`${colAderVale}${r}`]) : null;
+          const kVal = colValEq ? extractCellNumber(memSheet[`${colValEq}${r}`]) : null;
+          const lVal = colValHr ? extractCellNumber(memSheet[`${colValHr}${r}`]) : null;
+          const oVal = colValMo ? extractCellNumber(memSheet[`${colValMo}${r}`]) : null;
+          const pVal = colValHrCheia ? extractCellNumber(memSheet[`${colValHrCheia}${r}`]) : null;
 
-          qqpOverrides[nome] = {
+          const ov: QqpCycleOverride = {
             turno,
             regimeDf,
-            grupo: curGrupo || undefined,
-            valorEq: kVal !== null ? kVal : undefined,
-            valorHr: lVal !== null ? lVal : undefined,
-            valorMo: oVal !== null ? oVal : undefined,
-            valorHrCheia: pVal !== null ? pVal : undefined,
-            aderenciaValeManualRatio:
-              hVal !== null ? (hVal > 1 ? hVal / 100 : hVal) : null,
           };
-        } else if (nome && !nome.toUpperCase().includes('ADERÊNCIA')) {
-          // Linhas como CUSTO FIXO INDIRETO - LOCAÇÃO, MO, MOBILIZAÇÃO
+          if (curGrupo) ov.grupo = curGrupo;
+          if (kVal !== null) ov.valorEq = kVal;
+          if (lVal !== null) ov.valorHr = lVal;
+          if (oVal !== null) ov.valorMo = oVal;
+          if (pVal !== null) ov.valorHrCheia = pVal;
+          if (hVal !== null) {
+            ov.aderenciaValeManualRatio = hVal > 1 ? hVal / 100 : hVal;
+          }
+          qqpOverrides[nome] = ov;
+        } else if (
+          colValFech &&
+          nome &&
+          !nome.toUpperCase().includes('ADERÊNCIA') &&
+          !nome.toUpperCase().startsWith('TOTAL FECHAMENTO')
+        ) {
+          // Linhas como CUSTO FIXO INDIRETO - LOCAÇÃO, MO, MOBILIZAÇÃO (apenas quando há coluna financeira)
           itensComplementares.push({
             id: `comp-${r}`,
             categoria: nome.toUpperCase().includes('MOBILIZA')
               ? 'MOBILIZACAO'
+              : nome.toUpperCase().includes('EVENTUAL')
+              ? 'EVENTUAL'
               : 'CUSTO_INDIRETO',
             descricao: nome,
             valor: sVal || 0,
           });
-        } else if (!nome && sVal !== null && sVal > 0 && !memSheet[`S${r}`]?.f) {
+        } else if (
+          colValFech &&
+          !nome &&
+          sVal !== null &&
+          sVal > 0 &&
+          !memSheet[`${colValFech}${r}`]?.f
+        ) {
           // Linhas complementares numéricas de fechamento (ex: S42..S45 na planilha modelo)
           itensComplementares.push({
             id: `comp-extra-${r}`,
