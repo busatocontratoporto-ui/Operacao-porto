@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import { supabase } from "@/integrations/supabase/client";
 import {
   fetchMeta,
   fetchAnalytics,
@@ -6,6 +7,8 @@ import {
   fetchRegistroById,
   fetchCorretivasDia,
   fetchCadastros,
+  invalidateCcoMemoryCache,
+  applyCloudRegistroPatchInMemory,
   apiCreateRegistro,
   apiUpdateRegistro,
   apiDeleteRegistro,
@@ -100,6 +103,7 @@ interface BusatoContextType {
   toggleTheme: () => void;
   showToast: (msg: string, color?: string) => void;
   refreshAll: () => Promise<void>;
+  syncFromCloudNow: () => Promise<void>;
   loadApontamentoDia: (dateOverride?: string) => Promise<void>;
   loadCorretivasDia: (dateOverride?: string) => Promise<void>;
   loadCadastros: () => Promise<void>;
@@ -307,6 +311,11 @@ export function BusatoProvider({ children }: { children: React.ReactNode }) {
     }
   }, [filters, buildFilterQuery, loadApontamentoDia, loadCorretivasDia]);
 
+  const syncFromCloudNow = useCallback(async () => {
+    invalidateCcoMemoryCache();
+    await refreshAll();
+  }, [refreshAll]);
+
   // Initial load
   useEffect(() => {
     let mounted = true;
@@ -370,6 +379,35 @@ export function BusatoProvider({ children }: { children: React.ReactNode }) {
     if (!metaOptions) return;
     loadCorretivasDia(cdData);
   }, [cdData, metaOptions, loadCorretivasDia]);
+
+  // Escuta ao vivo (Supabase Realtime) as confirmações de Placa, Motorista e Frente enviadas pelo campo!
+  useEffect(() => {
+    const channel = supabase
+      .channel("cco-live-registros-sync")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "busato_registros" },
+        (change: any) => {
+          const newPayload = change?.new?.payload;
+          if (newPayload) {
+            const updated = applyCloudRegistroPatchInMemory(newPayload);
+            if (updated?.confirmacaoCampo?.confirmado) {
+              loadApontamentoDia(apontamentoData);
+              loadCorretivasDia(cdData);
+              fetchAnalytics(buildFilterQuery(filters)).then(setAnalytics);
+            }
+          } else {
+            invalidateCcoMemoryCache();
+            loadApontamentoDia(apontamentoData);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [apontamentoData, cdData, filters, buildFilterQuery, loadApontamentoDia, loadCorretivasDia]);
 
   // Atualização em tempo real a cada 30s quando houver paradas EM ABERTO
   useEffect(() => {
@@ -662,6 +700,7 @@ export function BusatoProvider({ children }: { children: React.ReactNode }) {
         toggleTheme,
         showToast,
         refreshAll,
+        syncFromCloudNow,
         loadApontamentoDia,
         loadCorretivasDia,
         loadCadastros,

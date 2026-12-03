@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useBusato, formatBrDate, formatNumber } from "@/contexts/BusatoContext";
 import type { RegistroOperacional, CadastrosData } from "@/lib/busato-service";
 import { AderenciaLinhaAtendimentoCard } from "./AderenciaLinhaAtendimentoCard";
+import { ProgramacaoLimpezaModal } from "./ProgramacaoLimpezaModal";
 import {
   exportBoletimAderenciaDiaPdf,
   exportBoletimAderenciaDiaPng,
@@ -1753,6 +1754,7 @@ export function OperacaoDiariaView() {
     apontamentoData,
     setApontamentoData,
     apontamentoRegistros,
+    syncFromCloudNow,
     confirmarApresentacaoRapida,
     confirmarApresentacaoLote,
     openCloneDayModal,
@@ -1767,6 +1769,8 @@ export function OperacaoDiariaView() {
 
   const [filtroMesa, setFiltroMesa] = useState<string>("TODOS");
   const [buscaMesa, setBuscaMesa] = useState<string>("");
+  const [limpezaModalOpen, setLimpezaModalOpen] = useState<boolean>(false);
+  const [limpezaInitialTab, setLimpezaInitialTab] = useState<"DEMANDAS" | "LINKS">("DEMANDAS");
 
   const total = apontamentoRegistros.length;
   const minProg = apontamentoRegistros.reduce(
@@ -1796,6 +1800,9 @@ export function OperacaoDiariaView() {
   const emParadaAgora = apontamentoRegistros.filter((r) => r.temParadaAberta).length;
   const comCorretiva = apontamentoRegistros.filter((r) => r.qtdFalhas > 0).length;
   const comAlmoco = apontamentoRegistros.filter((r) => r.almoco).length;
+  const confirmadosCampo = apontamentoRegistros.filter(
+    (r) => r.confirmacaoCampo?.confirmado
+  ).length;
 
   let lista = apontamentoRegistros.slice();
   if (filtroMesa === "AGUARDANDO_APRES")
@@ -1807,6 +1814,8 @@ export function OperacaoDiariaView() {
   else if (filtroMesa === "PARADA_ABERTA") lista = lista.filter((r) => r.temParadaAberta);
   else if (filtroMesa === "COM_CORRETIVA") lista = lista.filter((r) => r.qtdFalhas > 0);
   else if (filtroMesa === "SEM_ALMOCO") lista = lista.filter((r) => !r.almoco);
+  else if (filtroMesa === "CONFIRMADOS_CAMPO")
+    lista = lista.filter((r) => r.confirmacaoCampo?.confirmado);
 
   const termo = buscaMesa.trim().toUpperCase();
   if (termo) {
@@ -1846,6 +1855,38 @@ export function OperacaoDiariaView() {
               value={apontamentoData}
               onChange={(e) => setApontamentoData(e.target.value)}
             />
+            <button
+              type="button"
+              className="btn btn-emerald"
+              style={{ fontWeight: 800 }}
+              onClick={() => {
+                setLimpezaInitialTab("DEMANDAS");
+                setLimpezaModalOpen(true);
+              }}
+              title="Enviar as demandas diárias da Programação de Limpeza via WhatsApp"
+            >
+              🧹 Programação de Limpeza
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ fontWeight: 700 }}
+              onClick={() => {
+                setLimpezaInitialTab("LINKS");
+                setLimpezaModalOpen(true);
+              }}
+              title="Gerar ou compartilhar o link diário para confirmação de Placa, Motorista e Frente em campo"
+            >
+              🔗 Link Confirmação ({confirmadosCampo}/{total})
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={syncFromCloudNow}
+              title="Sincronizar confirmações recebidas do campo agora"
+            >
+              🔄 Ao Vivo
+            </button>
             <button
               className="btn btn-primary"
               onClick={confirmarApresentacaoLote}
@@ -2082,7 +2123,22 @@ export function OperacaoDiariaView() {
                           </div>
                         )}
                       </td>
-                      <td style={{ fontWeight: 600, fontSize: 12 }}>{r.operador}</td>
+                      <td style={{ fontWeight: 600, fontSize: 12 }}>
+                        <div>{r.operador}</div>
+                        {r.confirmacaoCampo?.confirmado && (
+                          <div style={{ marginTop: 3 }}>
+                            <span
+                              className="badge badge-success"
+                              style={{ fontSize: 9.5 }}
+                              title={`Confirmado via link em ${r.confirmacaoCampo.confirmadoEm || ""} por ${
+                                r.confirmacaoCampo.confirmadoPor || r.operador
+                              }`}
+                            >
+                              📲 Confirmado {r.confirmacaoCampo.horarioCurto || ""}
+                            </span>
+                          </div>
+                        )}
+                      </td>
                       <td style={{ maxWidth: 210 }}>
                         <div style={{ fontWeight: 700, color: "var(--accent-blue)", fontSize: 12 }}>
                           📍 {r.frenteServico}
@@ -2330,6 +2386,12 @@ export function OperacaoDiariaView() {
           </table>
         </div>
       </div>
+
+      <ProgramacaoLimpezaModal
+        open={limpezaModalOpen}
+        initialTab={limpezaInitialTab}
+        onClose={() => setLimpezaModalOpen(false)}
+      />
     </div>
   );
 }

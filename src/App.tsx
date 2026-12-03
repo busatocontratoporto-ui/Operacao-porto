@@ -22,6 +22,7 @@ import Colaboradores from "./pages/Colaboradores";
 import GestaoPessoasPainel from "./pages/GestaoPessoasPainel";
 import Ponto from "./pages/Ponto";
 import LancamentoPontoExterno from "./pages/LancamentoPontoExterno";
+import ConfirmacaoOperacaoExterno from "./pages/ConfirmacaoOperacaoExterno";
 import Ferias from "./pages/Ferias";
 import Atestados from "./pages/Atestados";
 import EvolucaoContrato from "./pages/EvolucaoContrato";
@@ -246,6 +247,7 @@ const App = () => (
             <Route path="/login" element={<Login />} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/lancamento-ponto/:token" element={<LancamentoPontoExterno />} />
+            <Route path="/confirmacao-cco/:token" element={<ConfirmacaoOperacaoExterno />} />
             <Route path="/*" element={<ProtectedRoutes />} />
           </Routes>
         </AuthProvider>

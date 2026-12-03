@@ -84,6 +84,13 @@ export interface RegistroOperacional {
   origem?: string;
   letra?: string;
   area?: string;
+  confirmacaoCampo?: {
+    confirmado?: boolean;
+    confirmadoEm?: string;
+    horarioCurto?: string;
+    confirmadoPor?: string;
+    linkTitulo?: string;
+  };
 }
 
 export interface CadastrosData {
@@ -468,6 +475,22 @@ async function fetchAllCloudRows(tableName: string): Promise<{ id: number; paylo
   }
 
   return allRows;
+}
+
+export function invalidateCcoMemoryCache(): void {
+  memoryRegistros = null;
+  memoryProgramacoes = null;
+}
+
+export function applyCloudRegistroPatchInMemory(rawPayload: any): RegistroOperacional | null {
+  if (!rawPayload || !rawPayload.id) return null;
+  const calc = recalculateRecordMetrics(rawPayload);
+  if (memoryRegistros) {
+    const idx = memoryRegistros.findIndex((r) => Number(r.id) === Number(calc.id));
+    if (idx !== -1) memoryRegistros[idx] = calc;
+    else memoryRegistros.push(calc);
+  }
+  return calc;
 }
 
 async function ensureMemoryStore(): Promise<{
