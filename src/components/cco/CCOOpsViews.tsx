@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBusato, formatBrDate, formatNumber } from "@/contexts/BusatoContext";
 import type { RegistroOperacional, CadastrosData } from "@/lib/busato-service";
+import { AderenciaLinhaAtendimentoCard } from "./AderenciaLinhaAtendimentoCard";
 
 export function DfBadge({ df }: { df: number }) {
   const val = Number(df || 0);
@@ -467,6 +468,9 @@ export function CCODashboardView() {
           </div>
         </div>
       </div>
+
+      {/* Aderência do Atendimento por Linha de Atendimento & por Atendimento Individual */}
+      <AderenciaLinhaAtendimentoCard />
 
       {/* Evolução Diária & Top 10 Pareto */}
       <div className="grid-2">

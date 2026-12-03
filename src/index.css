@@ -755,6 +755,17 @@
   border-color: rgba(56, 189, 248, 0.35);
 }
 
+.badge-purple {
+  background: #f3e8ff;
+  color: #6b21a8;
+  border: 1px solid #d8b4fe;
+}
+.dark .badge-purple {
+  background: rgba(124, 58, 237, 0.22);
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.35);
+}
+
 .badge-plate {
   font-family: 'JetBrains Mono', 'Consolas', monospace;
   background: hsl(var(--muted));

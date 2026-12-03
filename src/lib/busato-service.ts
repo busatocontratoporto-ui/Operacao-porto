@@ -732,7 +732,8 @@ export function filterRegistrosList(
     if (query.apenasParadaAberta === "true" && !r.temParadaAberta) return false;
     if (query.busca) {
       const q = query.busca.toUpperCase();
-      const hay = `${r.equipamentoNome} ${r.placaPrincipal} ${r.placaReserva || ""} ${r.operador} ${
+      const linhaRef = resolveLinhaAtendimentoForRecord(r);
+      const hay = `${r.equipamentoNome} ${linhaRef.linhaNome} ${linhaRef.tagContrato} ${r.placaPrincipal} ${r.placaReserva || ""} ${r.operador} ${
         r.atividade
       } ${r.observacoesBrutas} ${r.ordemServico} ${r.frenteServico} ${
         r.motivoAtrasoApresentacao || ""
@@ -741,6 +742,212 @@ export function filterRegistrosList(
     }
     return true;
   });
+}
+
+interface ContractualLineSpec {
+  ordem: number;
+  tagContrato: string;
+  linhaNome: string;
+  setor: "MFE" | "TPM";
+  regimeHoras: 12 | 24;
+  placaTitular: string;
+  placaReserva?: string;
+}
+
+const CONTRACTUAL_SERVICE_LINES: ContractualLineSpec[] = [
+  { ordem: 1, tagContrato: "BUSATO_CAMINHÃO BASCULANTE 6M³ - MFE - TERCEIROS_01", linhaNome: "CAMINHÃO BASCULANTE 6M³ - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "TOR0C66" },
+  { ordem: 2, tagContrato: "BUSATO_CAMINHÃO BROOK - MFE - TERCEIROS_01", linhaNome: "CAMINHÃO BROOK - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "PPG9G09" },
+  { ordem: 3, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO - MFE - TERCEIROS_01", linhaNome: "CAMINHÃO PIPA ASPERSÃO - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "TOM6D10" },
+  { ordem: 4, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO - MFE - TERCEIROS_02", linhaNome: "CAMINHÃO PIPA ASPERSÃO - MFE_02", setor: "MFE", regimeHoras: 12, placaTitular: "TOO0B01" },
+  { ordem: 5, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO - MFE - TERCEIROS_03", linhaNome: "CAMINHÃO PIPA ASPERSÃO - MFE_03", setor: "MFE", regimeHoras: 12, placaTitular: "TOO0A75" },
+  { ordem: 6, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO - MFE - TERCEIROS_04", linhaNome: "CAMINHÃO PIPA ASPERSÃO - MFE_04", setor: "MFE", regimeHoras: 12, placaTitular: "SFS5D63" },
+  { ordem: 7, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO - MFE - TERCEIROS_05", linhaNome: "CAMINHÃO PIPA ASPERSÃO - MFE_05", setor: "MFE", regimeHoras: 24, placaTitular: "TOO0A37" },
+  { ordem: 8, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO VIAS - MFE - TERCEIROS_01", linhaNome: "CAMINHÃO PIPA ASPERSÃO VIAS - MFE_01", setor: "MFE", regimeHoras: 24, placaTitular: "SFX7E23", placaReserva: "QRJ4H20" },
+  { ordem: 9, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO VIAS - MFE - TERCEIROS_02", linhaNome: "CAMINHÃO PIPA ASPERSÃO VIAS - MFE_02", setor: "MFE", regimeHoras: 12, placaTitular: "RBC9D49" },
+  { ordem: 10, tagContrato: "BUSATO_CAMINHÃO PIPA LIMPEZA - TPM - TERCEIROS_01", linhaNome: "CAMINHÃO PIPA LIMPEZA - TPM_01", setor: "TPM", regimeHoras: 24, placaTitular: "TOL2A83", placaReserva: "PPV6E80" },
+  { ordem: 11, tagContrato: "BUSATO_CAMINHÃO PIPA LIMPEZA - MFE - TERCEIROS_01", linhaNome: "CAMINHÃO PIPA LIMPEZA - MFE_01", setor: "MFE", regimeHoras: 24, placaTitular: "RQO6D90", placaReserva: "QRJ4H24" },
+  { ordem: 12, tagContrato: "BUSATO_CAMINHÃO PIPA LIMPEZA - MFE - TERCEIROS_02", linhaNome: "CAMINHÃO PIPA LIMPEZA - MFE_02", setor: "MFE", regimeHoras: 12, placaTitular: "TOL2A34" },
+  { ordem: 13, tagContrato: "BUSATO_MINI CARR. 226B REMOTA - MFE - TERCEIROS_01", linhaNome: "MINI CARR. 226B REMOTA - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "MC750" },
+  { ordem: 14, tagContrato: "BUSATO_MINI CARR. S70 REMOTA - MFE - TERCEIROS_01", linhaNome: "MINI CARR. S70 REMOTA - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "MC693" },
+  { ordem: 15, tagContrato: "BUSATO_MINI CARREGADEIRA 226B - MFE - TERCEIROS_01", linhaNome: "MINI CARREGADEIRA 226B - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "MC708" },
+  { ordem: 16, tagContrato: "BUSATO_MINI CARREGADEIRA 226B - MFE - TERCEIROS_02", linhaNome: "MINI CARREGADEIRA 226B - MFE_02", setor: "MFE", regimeHoras: 24, placaTitular: "MC722", placaReserva: "MC710" },
+  { ordem: 17, tagContrato: "BUSATO_MINI CARREGADEIRA 226B - MFE - TERCEIROS_03", linhaNome: "MINI CARREGADEIRA 226B - MFE_03", setor: "MFE", regimeHoras: 12, placaTitular: "MC710" },
+  { ordem: 18, tagContrato: "BUSATO_MINI CARREGADEIRA 226B - MFE - TERCEIROS_04", linhaNome: "MINI CARREGADEIRA 226B - MFE_04", setor: "MFE", regimeHoras: 12, placaTitular: "MC723" },
+  { ordem: 19, tagContrato: "BUSATO_MINI ESCAVADEIRA 303.5 - MFE - TERCEIROS_01", linhaNome: "MINI ESCAVADEIRA 303.5 - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "MEH659" },
+  { ordem: 20, tagContrato: "BUSATO_MINI ESCAVADEIRA 303.5 - MFE - TERCEIROS_02", linhaNome: "MINI ESCAVADEIRA 303.5 - MFE_02", setor: "MFE", regimeHoras: 12, placaTitular: "MEH706" },
+  { ordem: 21, tagContrato: "BUSATO_RETROESCAVADEIRA 416D - MFE - TERCEIROS_01", linhaNome: "RETROESCAVADEIRA 416D - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "RE504" },
+  { ordem: 22, tagContrato: "BUSATO_RETROESCAVADEIRA 416D - MFE - TERCEIROS_02", linhaNome: "RETROESCAVADEIRA 416D - MFE_02", setor: "MFE", regimeHoras: 12, placaTitular: "RE503" },
+  { ordem: 23, tagContrato: "BUSATO_RETROESCAVADEIRA 416D - MFE - TERCEIROS_03", linhaNome: "RETROESCAVADEIRA 416D - MFE_03", setor: "MFE", regimeHoras: 12, placaTitular: "RE699" },
+  { ordem: 24, tagContrato: "BUSATO_CAMINHÃO BASCULANTE 16TON - TPM - TERCEIROS_01", linhaNome: "CAMINHÃO BASCULANTE 16TON - TPM_01", setor: "TPM", regimeHoras: 12, placaTitular: "TOK8A96" },
+  { ordem: 25, tagContrato: "BUSATO_CAMINHÃO BASCULANTE 16TON - TPM - TERCEIROS_02", linhaNome: "CAMINHÃO BASCULANTE 16TON - TPM_02", setor: "TPM", regimeHoras: 12, placaTitular: "TOK8B40" },
+  { ordem: 26, tagContrato: "BUSATO_CAMINHÃO BROOK - TPM - TERCEIROS_01", linhaNome: "CAMINHÃO BROOK - TPM_01", setor: "TPM", regimeHoras: 12, placaTitular: "PPG9G01" },
+  { ordem: 27, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO - TPM - TERCEIROS_01", linhaNome: "CAMINHÃO PIPA ASPERSÃO - TPM_01", setor: "TPM", regimeHoras: 12, placaTitular: "TOO0A88" },
+  { ordem: 28, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO - TPM - TERCEIROS_02", linhaNome: "CAMINHÃO PIPA ASPERSÃO - TPM_02", setor: "TPM", regimeHoras: 24, placaTitular: "TOO0A45", placaReserva: "SFX7E36" },
+  { ordem: 29, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO - TPM - TERCEIROS_03", linhaNome: "CAMINHÃO PIPA ASPERSÃO - TPM_03", setor: "TPM", regimeHoras: 12, placaTitular: "SFX7E36" },
+  { ordem: 30, tagContrato: "BUSATO_MINI CARR. S70 REMOTA - TPM - TERCEIROS_01", linhaNome: "MINI CARR. S70 REMOTA - TPM_01", setor: "TPM", regimeHoras: 12, placaTitular: "MC694", placaReserva: "MC560" },
+  { ordem: 31, tagContrato: "BUSATO_MINI CARREGADEIRA 226B - TPM - TERCEIROS_01", linhaNome: "MINI CARREGADEIRA 226B - TPM_01", setor: "TPM", regimeHoras: 24, placaTitular: "MC709", placaReserva: "MC752" },
+  { ordem: 32, tagContrato: "BUSATO_MINI CARREGADEIRA 226B - TPM - TERCEIROS_02", linhaNome: "MINI CARREGADEIRA 226B - TPM_02", setor: "TPM", regimeHoras: 24, placaTitular: "MC724" },
+  { ordem: 33, tagContrato: "BUSATO_MINI CARREGADEIRA 226B - TPM - TERCEIROS_03", linhaNome: "MINI CARREGADEIRA 226B - TPM_03", setor: "TPM", regimeHoras: 12, placaTitular: "MC725" },
+  { ordem: 34, tagContrato: "BUSATO_RETROESCAVADEIRA 416D - TPM - TERCEIROS_01", linhaNome: "RETROESCAVADEIRA 416D - TPM_01", setor: "TPM", regimeHoras: 12, placaTitular: "RE698" },
+];
+
+function cleanContractLineLabel(raw: string): string {
+  return String(raw || "")
+    .replace(/^BUSATO_/i, "")
+    .replace(/\s*-\s*TERCEIROS/gi, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+}
+
+function normalizePlateCode(raw?: string | null): string {
+  return String(raw || "")
+    .replace(/[\s-]/g, "")
+    .trim()
+    .toUpperCase();
+}
+
+export function resolveLinhaAtendimentoForRecord(r: RegistroOperacional): {
+  linhaKey: string;
+  linhaNome: string;
+  tagContrato: string;
+  ordemContrato: number;
+  modalidade: "HABITUAL" | "EVENTUAL";
+  setor: string;
+  regimeHoras: number;
+} {
+  const candidates = [r.equipamentoNome, r.atividade, r.equipamentoBruto];
+  for (const cand of candidates) {
+    if (!cand) continue;
+    const upper = String(cand).trim().toUpperCase();
+    // Busca match direto na tabela contratual (por TAG completa ou nome limpo com sufixo _01.._09)
+    if (upper.startsWith("BUSATO_") || /_\d{2}$/.test(upper)) {
+      const cleaned = cleanContractLineLabel(upper);
+      const found = CONTRACTUAL_SERVICE_LINES.find(
+        (s) => s.tagContrato.toUpperCase() === upper || s.linhaNome.toUpperCase() === cleaned
+      );
+      if (found) {
+        return {
+          linhaKey: found.tagContrato,
+          linhaNome: found.linhaNome,
+          tagContrato: found.tagContrato,
+          ordemContrato: found.ordem,
+          modalidade: "HABITUAL",
+          setor: r.setor && r.setor !== "TODOS" ? r.setor : found.setor,
+          regimeHoras: found.regimeHoras,
+        };
+      }
+      return {
+        linhaKey: `HAB::${cleaned}`,
+        linhaNome: cleaned,
+        tagContrato: upper.startsWith("BUSATO_") ? upper : `BUSATO_${cleaned}`,
+        ordemContrato: 90,
+        modalidade: "HABITUAL",
+        setor: r.setor || (cleaned.includes("TPM") ? "TPM" : "MFE"),
+        regimeHoras: r.regimeHoras || 12,
+      };
+    }
+  }
+
+  // Demanda Eventual / Contingência / Extra
+  const isEventual =
+    r.subcategoria === "Contingência / Eventual" ||
+    r.setor === "EXTRA" ||
+    /202\dX/i.test(String(r.ordemServico || ""));
+
+  if (isEventual) {
+    const fam = String(r.tipoEquipamento || "EQUIPAMENTO").trim().toUpperCase();
+    const frente = String(r.frenteServico || r.setor || "PORTO").trim().toUpperCase();
+    const label = `EVENTUAL • ${fam} — ${frente}`;
+    return {
+      linhaKey: `EVT::${fam}::${frente}`,
+      linhaNome: label,
+      tagContrato: "",
+      ordemContrato: 200,
+      modalidade: "EVENTUAL",
+      setor: r.setor || "EXTRA",
+      regimeHoras: r.regimeHoras || 12,
+    };
+  }
+
+  // Fallback p/ escalas manuais/históricas: vincula pela Placa ao catálogo contratual de 34 linhas
+  const pNorm = normalizePlateCode(r.placaPrincipal);
+  const isNoite = String(r.horarioProgramadoApresentacao || "07:00") >= "18:00";
+
+  if (pNorm && pNorm !== "SPLACA" && pNorm !== "ADEFINIR") {
+    if (pNorm === "MC710") {
+      const target = CONTRACTUAL_SERVICE_LINES.find((s) =>
+        isNoite ? s.ordem === 16 : s.ordem === 17
+      )!;
+      return {
+        linhaKey: target.tagContrato,
+        linhaNome: target.linhaNome,
+        tagContrato: target.tagContrato,
+        ordemContrato: target.ordem,
+        modalidade: "HABITUAL",
+        setor: target.setor,
+        regimeHoras: target.regimeHoras,
+      };
+    }
+    if (pNorm === "SFX7E36") {
+      const target = CONTRACTUAL_SERVICE_LINES.find((s) =>
+        isNoite ? s.ordem === 28 : s.ordem === 29
+      )!;
+      return {
+        linhaKey: target.tagContrato,
+        linhaNome: target.linhaNome,
+        tagContrato: target.tagContrato,
+        ordemContrato: target.ordem,
+        modalidade: "HABITUAL",
+        setor: target.setor,
+        regimeHoras: target.regimeHoras,
+      };
+    }
+
+    const byTitular = CONTRACTUAL_SERVICE_LINES.find(
+      (s) => normalizePlateCode(s.placaTitular) === pNorm
+    );
+    if (byTitular) {
+      return {
+        linhaKey: byTitular.tagContrato,
+        linhaNome: byTitular.linhaNome,
+        tagContrato: byTitular.tagContrato,
+        ordemContrato: byTitular.ordem,
+        modalidade: "HABITUAL",
+        setor: byTitular.setor,
+        regimeHoras: byTitular.regimeHoras,
+      };
+    }
+
+    const byReserva = CONTRACTUAL_SERVICE_LINES.find(
+      (s) => s.placaReserva && normalizePlateCode(s.placaReserva) === pNorm
+    );
+    if (byReserva) {
+      return {
+        linhaKey: byReserva.tagContrato,
+        linhaNome: byReserva.linhaNome,
+        tagContrato: byReserva.tagContrato,
+        ordemContrato: byReserva.ordem,
+        modalidade: "HABITUAL",
+        setor: byReserva.setor,
+        regimeHoras: byReserva.regimeHoras,
+      };
+    }
+  }
+
+  // Fallback genérico por linha operacional + frente
+  const baseEquip = cleanContractLineLabel(r.equipamentoNome || r.tipoEquipamento || "ATENDIMENTO");
+  const baseFrente = String(r.frenteServico || r.setor || "PORTO").trim().toUpperCase();
+  const fallbackNome = `${baseEquip} — ${baseFrente}`;
+  return {
+    linhaKey: `GEN::${baseEquip}::${baseFrente}`,
+    linhaNome: fallbackNome,
+    tagContrato: "",
+    ordemContrato: 150,
+    modalidade: "HABITUAL",
+    setor: r.setor || "MFE",
+    regimeHoras: r.regimeHoras || 12,
+  };
 }
 
 export function computeAnalyticsData(filtered: RegistroOperacional[]) {
@@ -1196,6 +1403,257 @@ export function computeAnalyticsData(filtered: RegistroOperacional[]) {
     .map(([solicitante, qtd]) => ({ solicitante, qtd }))
     .sort((a, b) => b.qtd - a.qtd);
 
+  // ── Aderência por Linha de Atendimento (QQP / Demanda) & por Atendimento Individual ──
+  const porAtendimento: any[] = [];
+  const byLinhaMap: Record<string, any> = {};
+
+  for (const r of validRows) {
+    const resolved = resolveLinhaAtendimentoForRecord(r);
+    const isNoite = String(r.horarioProgramadoApresentacao || "07:00") >= "18:00";
+    const periodoTurno = isNoite ? "NOITE" : "DIA";
+    const minProg = Math.round((r.horasProgramadas || 10.5) * 60);
+    const minPerd = Math.min(minProg, Math.max(0, Number(r.minutosCorretiva) || 0));
+    const minAtend = Math.max(0, minProg - minPerd);
+    const aderenciaAtendPct =
+      minProg > 0 ? Number(((minAtend / minProg) * 100).toFixed(2)) : 100;
+
+    const naoAtendido = r.statusApresentacao === "NAO_APRESENTOU";
+    const pleno100 = !naoAtendido && minPerd === 0 && r.statusApresentacao !== "ATRASADO";
+    const classificacaoAtendimento: "PLENO_100" | "PARCIAL" | "NAO_ATENDIDO" = naoAtendido
+      ? "NAO_ATENDIDO"
+      : pleno100
+      ? "PLENO_100"
+      : "PARCIAL";
+
+    const placaEfetiva =
+      r.placaReserva && String(r.placaReserva).trim() !== ""
+        ? String(r.placaReserva).trim().toUpperCase()
+        : String(r.placaPrincipal || "S/PLACA").trim().toUpperCase();
+
+    let resumoOcorrencia = "Atendimento 100% integral";
+    if (naoAtendido) {
+      resumoOcorrencia = r.motivoAtrasoApresentacao
+        ? `Não atendido: ${r.motivoAtrasoApresentacao}`
+        : "Não se apresentou na frente";
+    } else if ((r.corretivas || []).length > 0) {
+      const ultC = r.corretivas[r.corretivas.length - 1];
+      resumoOcorrencia = `${r.corretivas.length} parada(s): ${ultC.motivo}${
+        ultC.emAberto ? " [EM ABERTO]" : ""
+      }`;
+    } else if (r.statusApresentacao === "ATRASADO") {
+      resumoOcorrencia = `Atraso início (+${r.atrasoMinutos || 0} min): ${
+        r.motivoAtrasoApresentacao || "Apresentação"
+      }`;
+    }
+
+    porAtendimento.push({
+      id: r.id,
+      data: r.data,
+      periodoTurno,
+      letra: r.letra || "-",
+      setor: resolved.setor,
+      modalidade: resolved.modalidade,
+      linhaKey: resolved.linhaKey,
+      linhaNome: resolved.linhaNome,
+      tagContrato: resolved.tagContrato,
+      ordemServico: r.ordemServico || "-",
+      frenteServico: r.frenteServico || "Operação Geral",
+      tipoEquipamento: r.tipoEquipamento,
+      placaTitular: r.placaPrincipal || "S/PLACA",
+      placaReserva: r.placaReserva || null,
+      placaAtendimento: placaEfetiva,
+      houveTrocaReserva: Boolean(r.houveTrocaEquipamento && r.placaReserva),
+      operador: r.operador || "NÃO INFORMADO",
+      horarioProgramado: r.horarioProgramadoApresentacao || (isNoite ? "19:00" : "07:00"),
+      horarioApresentacao:
+        naoAtendido ? "NÃO APRESENTOU" : r.horarioApresentacao || (isNoite ? "19:00" : "07:00"),
+      statusApresentacao: r.statusApresentacao,
+      atrasoMinutos: r.atrasoMinutos || 0,
+      horasProgramadas: Number((minProg / 60).toFixed(2)),
+      horasAtendidas: Number((minAtend / 60).toFixed(2)),
+      horasPerdidas: Number((minPerd / 60).toFixed(2)),
+      aderenciaPct: aderenciaAtendPct,
+      qtdFalhas: r.qtdFalhas || 0,
+      temParadaAberta: Boolean(r.temParadaAberta),
+      classificacaoAtendimento,
+      resumoOcorrencia,
+    });
+
+    if (!byLinhaMap[resolved.linhaKey]) {
+      byLinhaMap[resolved.linhaKey] = {
+        linhaKey: resolved.linhaKey,
+        linhaNome: resolved.linhaNome,
+        tagContrato: resolved.tagContrato,
+        ordemContrato: resolved.ordemContrato,
+        modalidade: resolved.modalidade,
+        setor: resolved.setor,
+        tipoEquipamento: r.tipoEquipamento,
+        regimeHoras: resolved.regimeHoras || r.regimeHoras || 12,
+        totalAtendimentos: 0,
+        atendimentosRealizados: 0,
+        atendimentosPlenos: 0,
+        atendimentosParciais: 0,
+        atendimentosNaoAtendidos: 0,
+        atendimentosDia: 0,
+        atendimentosNoite: 0,
+        minProgTotal: 0,
+        minAtendTotal: 0,
+        minPerdTotal: 0,
+        falhas: 0,
+        paradasAbertas: 0,
+        desvios: 0,
+        trocasReserva: 0,
+        placasCountMap: {} as Record<string, { placa: string; atendimentos: number; comoReserva: boolean }>,
+        frentesSet: new Set<string>(),
+        ultimoIdRegistro: r.id,
+        ultimoIdComParada: null as number | null,
+        ultimaData: r.data,
+      };
+    }
+
+    const ln = byLinhaMap[resolved.linhaKey];
+    ln.totalAtendimentos++;
+    if (!naoAtendido) ln.atendimentosRealizados++;
+    if (classificacaoAtendimento === "PLENO_100") ln.atendimentosPlenos++;
+    else if (classificacaoAtendimento === "PARCIAL") ln.atendimentosParciais++;
+    else ln.atendimentosNaoAtendidos++;
+
+    if (isNoite) ln.atendimentosNoite++;
+    else ln.atendimentosDia++;
+
+    ln.minProgTotal += minProg;
+    ln.minAtendTotal += minAtend;
+    ln.minPerdTotal += minPerd;
+    ln.falhas += r.qtdFalhas || 0;
+    ln.desvios += r.desvios ? r.desvios.length : 0;
+    if (r.houveTrocaEquipamento && r.placaReserva) ln.trocasReserva++;
+    if (r.temParadaAberta) {
+      ln.paradasAbertas++;
+      ln.ultimoIdComParada = r.id;
+    } else if ((r.qtdFalhas || 0) > 0 && !ln.ultimoIdComParada) {
+      ln.ultimoIdComParada = r.id;
+    }
+
+    if (placaEfetiva && placaEfetiva !== "S/PLACA" && placaEfetiva !== "A DEFINIR") {
+      if (!ln.placasCountMap[placaEfetiva]) {
+        ln.placasCountMap[placaEfetiva] = {
+          placa: placaEfetiva,
+          atendimentos: 0,
+          comoReserva: Boolean(r.houveTrocaEquipamento && r.placaReserva),
+        };
+      }
+      ln.placasCountMap[placaEfetiva].atendimentos++;
+      if (r.houveTrocaEquipamento && r.placaReserva) {
+        ln.placasCountMap[placaEfetiva].comoReserva = true;
+      }
+    }
+
+    if (r.frenteServico) ln.frentesSet.add(r.frenteServico);
+    if (r.data >= ln.ultimaData) {
+      ln.ultimaData = r.data;
+      ln.ultimoIdRegistro = r.id;
+    }
+  }
+
+  const porLinhaAtendimento = Object.values(byLinhaMap)
+    .map((ln: any) => {
+      const placasDistintas = Object.values(ln.placasCountMap).sort(
+        (a: any, b: any) => b.atendimentos - a.atendimentos
+      );
+      const aderenciaHorasPct =
+        ln.minProgTotal > 0
+          ? Number(((ln.minAtendTotal / ln.minProgTotal) * 100).toFixed(2))
+          : 100;
+      const taxaCumprimentoPct =
+        ln.totalAtendimentos > 0
+          ? Number(((ln.atendimentosRealizados / ln.totalAtendimentos) * 100).toFixed(1))
+          : 100;
+      const taxaPlenosPct =
+        ln.totalAtendimentos > 0
+          ? Number(((ln.atendimentosPlenos / ln.totalAtendimentos) * 100).toFixed(1))
+          : 100;
+
+      return {
+        linhaKey: ln.linhaKey,
+        linhaNome: ln.linhaNome,
+        tagContrato: ln.tagContrato,
+        ordemContrato: ln.ordemContrato,
+        modalidade: ln.modalidade,
+        setor: ln.setor,
+        tipoEquipamento: ln.tipoEquipamento,
+        regimeHoras: ln.regimeHoras,
+        totalAtendimentos: ln.totalAtendimentos,
+        atendimentosRealizados: ln.atendimentosRealizados,
+        atendimentosPlenos: ln.atendimentosPlenos,
+        atendimentosParciais: ln.atendimentosParciais,
+        atendimentosNaoAtendidos: ln.atendimentosNaoAtendidos,
+        atendimentosDia: ln.atendimentosDia,
+        atendimentosNoite: ln.atendimentosNoite,
+        horasProgramadas: Number((ln.minProgTotal / 60).toFixed(1)),
+        horasAtendidas: Number((ln.minAtendTotal / 60).toFixed(2)),
+        horasPerdidas: Number((ln.minPerdTotal / 60).toFixed(2)),
+        aderenciaHorasPct,
+        taxaCumprimentoPct,
+        taxaPlenosPct,
+        falhas: ln.falhas,
+        paradasAbertas: ln.paradasAbertas,
+        desvios: ln.desvios,
+        trocasReserva: ln.trocasReserva,
+        placasDistintas,
+        frentesAtendidas: Array.from(ln.frentesSet),
+        ultimoIdRegistro: ln.ultimoIdRegistro,
+        ultimoIdComParada: ln.ultimoIdComParada,
+      };
+    })
+    .sort((a: any, b: any) => {
+      if (a.aderenciaHorasPct !== b.aderenciaHorasPct) {
+        return a.aderenciaHorasPct - b.aderenciaHorasPct;
+      }
+      return b.totalAtendimentos - a.totalAtendimentos;
+    });
+
+  porAtendimento.sort((a, b) => {
+    if (a.temParadaAberta !== b.temParadaAberta) return a.temParadaAberta ? -1 : 1;
+    if (a.data !== b.data) return b.data.localeCompare(a.data);
+    return a.aderenciaPct - b.aderenciaPct;
+  });
+
+  const totalAtendRealizados = porAtendimento.filter(
+    (a) => a.classificacaoAtendimento !== "NAO_ATENDIDO"
+  ).length;
+  const totalAtendPlenos = porAtendimento.filter(
+    (a) => a.classificacaoAtendimento === "PLENO_100"
+  ).length;
+  const totalAtendParciais = porAtendimento.filter(
+    (a) => a.classificacaoAtendimento === "PARCIAL"
+  ).length;
+  const totalAtendNaoAtendidos = porAtendimento.filter(
+    (a) => a.classificacaoAtendimento === "NAO_ATENDIDO"
+  ).length;
+
+  const resumoAtendimento = {
+    totalLinhasAtivas: porLinhaAtendimento.length,
+    linhasDentroMeta: porLinhaAtendimento.filter((l: any) => l.aderenciaHorasPct >= 95).length,
+    linhasAbaixoMeta: porLinhaAtendimento.filter((l: any) => l.aderenciaHorasPct < 95).length,
+    linhasMultiplasPlacas: porLinhaAtendimento.filter(
+      (l: any) => l.placasDistintas.length > 1 || l.trocasReserva > 0
+    ).length,
+    totalAtendimentos: porAtendimento.length,
+    atendimentosRealizados: totalAtendRealizados,
+    atendimentosPlenos: totalAtendPlenos,
+    atendimentosParciais: totalAtendParciais,
+    atendimentosNaoAtendidos: totalAtendNaoAtendidos,
+    aderenciaHorasGlobalPct: disponibilidadeFisicaExata,
+    taxaCumprimentoGlobalPct:
+      porAtendimento.length > 0
+        ? Number(((totalAtendRealizados / porAtendimento.length) * 100).toFixed(1))
+        : 100,
+    taxaPlenosGlobalPct:
+      porAtendimento.length > 0
+        ? Number(((totalAtendPlenos / porAtendimento.length) * 100).toFixed(1))
+        : 100,
+  };
+
   return {
     kpis: {
       totalTurnos,
@@ -1216,6 +1674,9 @@ export function computeAnalyticsData(filtered: RegistroOperacional[]) {
       totalTrocasReserva,
       totalAlmocos,
     },
+    resumoAtendimento,
+    porLinhaAtendimento,
+    porAtendimento,
     paradasEmAberto: paradasEmAberto.sort((a, b) => b.data.localeCompare(a.data)),
     evolucaoDiaria,
     porPlaca,
@@ -1489,7 +1950,10 @@ export async function fetchAnalytics(query: Record<string, string>) {
   try {
     const res = await fetch(`/api/analytics?${qs}`);
     if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
-      return await res.json();
+      const json = await res.json();
+      if (Array.isArray(json?.porLinhaAtendimento)) {
+        return json;
+      }
     }
   } catch {}
 
