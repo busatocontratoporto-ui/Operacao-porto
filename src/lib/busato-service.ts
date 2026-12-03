@@ -4,6 +4,14 @@ import {
   buildAndDownloadStyledBoletimExcel,
   buildAndDownloadExecutivePdf,
 } from "./cco-reports";
+import {
+  getCurrentPortoCycle,
+  getCycleByKey,
+  getCycleKeyForDate,
+  loadCycleData,
+  buildEffectiveCatalog,
+  type MedicaoCycle,
+} from "./medicao-porto-service";
 
 export interface CorretivaItem {
   paradaId: number;
@@ -1960,6 +1968,376 @@ export async function fetchAnalytics(query: Record<string, string>) {
   const { registros } = await ensureMemoryStore();
   const filtered = filterRegistrosList(registros, query);
   return computeAnalyticsData(filtered);
+}
+
+// ============================================================================
+// CÁLCULO MENSAL DE ADERÊNCIA CCO POR LINHA DE ATENDIMENTO (CICLO 21 A 20)
+// Espelho 1:1 da aba DF / Memória de Cálculo da Medição Porto usando as perdas
+// lançadas no CCO (Corretivas, Manutenção, Atrasos, Desvios e Faltas).
+// Também preparado para conciliação direta futura dentro do módulo Medição Porto!
+// ============================================================================
+
+export interface CcoPerdaDetalheItem {
+  idRegistro: number;
+  paradaId?: number;
+  data: string;
+  tipoPerda: "CORRETIVA_MANUT" | "ATRASO_APRESENTACAO" | "NAO_APRESENTOU";
+  placa: string;
+  placaReserva?: string | null;
+  operador: string;
+  frenteServico: string;
+  inicio: string;
+  fim: string;
+  duracaoMin: number;
+  motivo: string;
+  localParada: string;
+  emAberto: boolean;
+}
+
+export interface CcoDfMensalLinhaRow {
+  ordem: number;
+  tipoQqp: string; // Ex: BUSATO_MINI CARREGADEIRA 226B - MFE - TERCEIROS_01
+  linhaNome: string; // Ex: MINI CARREGADEIRA 226B - MFE_01
+  grupo: string; // Ex: MINI CARREGADEIRA 226B
+  frente: "MFE" | "TPM";
+  turnoMemoria: "12h" | "24h";
+  regimeDf: "12h" | "24h";
+  placaTitularPadrao: string;
+  placaReservaPadrao?: string;
+  placasRodaramCco: { placa: string; turnos: number; comoReserva: boolean }[];
+  horasDiaMin: number; // 630 (10:30)
+  horaPrevistaMesMin: number; // AW: Hora Programada / Prevista no Mês
+  possoPerder5PctMin: number; // AU: Hora que posso perder na aderência (5% p/ manter 95%)
+  possoPerder10PctMin: number; // AV: Limite 10% (90%)
+  jaPerdiCcoMin: number; // AJ: Quanto já perdi no CCO no ciclo
+  minCorretivaManut: number;
+  minAtrasoInicio: number;
+  minNaoAtendido: number;
+  saldoPossoPerder95Min: number; // AM: AU - AJ (positivo = folga; negativo = estourou 5%)
+  horasRestantesMesMin: number; // AP: AW - AJ (Horas Efetivas Mês)
+  saldoLimite95Ratio: number; // AQ: AM / AU
+  aderenciaCcoRatio: number; // AS / G: AP / AW (Minha Aderência %)
+  taxaAtendimentoRatio: number; // J da Memória: =IF(AS>=0.95, 1, AS)
+  turnosApontadosCco: number;
+  qtdEventosPerda: number;
+  qtdDesviosRota: number;
+  paradasAbertasCount: number;
+  ultimoIdRegistro: number | null;
+  ultimoIdComParada: number | null;
+  perdasPorDiaMin: Record<string, number>;
+  eventosPerda: CcoPerdaDetalheItem[];
+}
+
+export interface CcoDfMensalCycleResult {
+  cycle: MedicaoCycle;
+  diasMedicao: number;
+  horasTurnoMin: number;
+  preventivaMfeMin: number;
+  preventivaTpmMin: number;
+  rows: CcoDfMensalLinhaRow[];
+  mediaAderenciaCcoRatio: number;
+  mediaTaxaAtendimentoRatio: number;
+  totalPrevistoMesMin: number;
+  totalPossoPerder5PctMin: number;
+  totalJaPerdiCcoMin: number;
+  totalSaldoPossoPerder95Min: number;
+  totalRestanteMesMin: number;
+  linhasAcima95Count: number;
+  linhasAbaixo95Count: number;
+  linhasComParadaAbertaCount: number;
+  totalTurnosCicloCco: number;
+  ccoAderenciaByQqp: Record<string, number>;
+}
+
+export async function fetchCcoDfMensalCiclo(
+  requestedCycleKey?: string
+): Promise<CcoDfMensalCycleResult> {
+  const { registros } = await ensureMemoryStore();
+  const validAll = registros.filter((r) => r.statusCodigo !== "CANCELADA");
+
+  let targetKey = requestedCycleKey || "";
+  if (!targetKey || targetKey === "AUTO") {
+    const currentKey = getCurrentPortoCycle().key;
+    const currentCycle = getCycleByKey(currentKey);
+    const hasInCurrent = validAll.some(
+      (r) => r.data >= currentCycle.startIso && r.data <= currentCycle.endIso
+    );
+    if (hasInCurrent || validAll.length === 0) {
+      targetKey = currentKey;
+    } else {
+      const latestDate = validAll.reduce((m, r) => (r.data > m ? r.data : m), "");
+      targetKey = latestDate ? getCycleKeyForDate(latestDate) : currentKey;
+    }
+  }
+
+  const cycle = getCycleByKey(targetKey);
+  const medicaoPayload = await loadCycleData(cycle.key);
+  const dfParams = medicaoPayload?.dfParams || {
+    horasTurnoMin: 630,
+    preventivaMfeMin: 240,
+    preventivaTpmMin: 240,
+    fonteAderenciaMemoria: "BUSATO" as const,
+  };
+
+  const diasMedicao =
+    dfParams.diasMedicaoOverride && dfParams.diasMedicaoOverride > 0
+      ? dfParams.diasMedicaoOverride
+      : cycle.totalDays;
+  const horasTurnoMin = dfParams.horasTurnoMin || 630;
+  const preventivaMfeMin = dfParams.preventivaMfeMin ?? 240;
+  const preventivaTpmMin = dfParams.preventivaTpmMin ?? 240;
+
+  const cycleRecords = validAll.filter(
+    (r) => r.data >= cycle.startIso && r.data <= cycle.endIso
+  );
+
+  // Agrupa os registros do CCO do ciclo pela TAG contratual (tipoQqp)
+  const recordsByQqp = new Map<string, RegistroOperacional[]>();
+  const extraHabitualTags: string[] = [];
+
+  for (const r of cycleRecords) {
+    const resolved = resolveLinhaAtendimentoForRecord(r);
+    if (resolved.modalidade === "EVENTUAL" || !resolved.tagContrato) continue;
+    const qqpKey = resolved.tagContrato.trim().toUpperCase();
+    const list = recordsByQqp.get(qqpKey) || [];
+    list.push(r);
+    recordsByQqp.set(qqpKey, list);
+    if (resolved.ordemContrato > 34) {
+      extraHabitualTags.push(resolved.tagContrato);
+    }
+  }
+
+  const catalog = buildEffectiveCatalog(medicaoPayload?.qqpOverrides || {}, extraHabitualTags);
+
+  // Mapa auxiliar de placa titular padrão
+  const plateSpecByTag = new Map<string, ContractualLineSpec>();
+  for (const spec of CONTRACTUAL_SERVICE_LINES) {
+    plateSpecByTag.set(spec.tagContrato.trim().toUpperCase(), spec);
+  }
+
+  const ccoAderenciaByQqp: Record<string, number> = {};
+
+  const rows: CcoDfMensalLinhaRow[] = catalog.map((item) => {
+    const qqpUpper = item.tipoQqp.trim().toUpperCase();
+    const spec = plateSpecByTag.get(qqpUpper);
+    const linhaNome = cleanContractLineLabel(item.tipoQqp);
+    const preventivaMin = item.frente === "TPM" ? preventivaTpmMin : preventivaMfeMin;
+    const mult = item.regimeDf === "24h" ? 2 : 1;
+
+    // Mesma fórmula exata da aba DF / Memória de Cálculo da Medição Porto:
+    // AW = (DiasCiclo * 10:30 * mult) - Preventiva (04:00)
+    const horaPrevistaMesMin = Math.max(60, diasMedicao * horasTurnoMin * mult - preventivaMin);
+    const possoPerder5PctMin = Math.round(0.05 * horaPrevistaMesMin);
+    const possoPerder10PctMin = Math.round(0.10 * horaPrevistaMesMin);
+
+    const recs = recordsByQqp.get(qqpUpper) || [];
+    const perdasPorDiaMin: Record<string, number> = {};
+    const placasMap: Record<string, { placa: string; turnos: number; comoReserva: boolean }> = {};
+    const eventosPerda: CcoPerdaDetalheItem[] = [];
+
+    let jaPerdiCcoMin = 0;
+    let minCorretivaManut = 0;
+    let minAtrasoInicio = 0;
+    let minNaoAtendido = 0;
+    let qtdDesviosRota = 0;
+    let paradasAbertasCount = 0;
+    let ultimoIdRegistro: number | null = null;
+    let ultimoIdComParada: number | null = null;
+    let ultimaData = "";
+
+    for (const r of recs) {
+      const minProgTurno = Math.round((r.horasProgramadas || 10.5) * 60);
+      const perdaTurnoMin = Math.min(minProgTurno, Math.max(0, Number(r.minutosCorretiva) || 0));
+      jaPerdiCcoMin += perdaTurnoMin;
+
+      if (r.data && perdaTurnoMin > 0) {
+        perdasPorDiaMin[r.data] = (perdasPorDiaMin[r.data] || 0) + perdaTurnoMin;
+      }
+
+      qtdDesviosRota += r.desvios ? r.desvios.length : 0;
+
+      const placaEfetiva =
+        r.placaReserva && String(r.placaReserva).trim() !== ""
+          ? String(r.placaReserva).trim().toUpperCase()
+          : String(r.placaPrincipal || "").trim().toUpperCase();
+
+      if (placaEfetiva && placaEfetiva !== "S/PLACA" && placaEfetiva !== "A DEFINIR") {
+        if (!placasMap[placaEfetiva]) {
+          placasMap[placaEfetiva] = {
+            placa: placaEfetiva,
+            turnos: 0,
+            comoReserva: Boolean(r.houveTrocaEquipamento && r.placaReserva),
+          };
+        }
+        placasMap[placaEfetiva].turnos++;
+        if (r.houveTrocaEquipamento && r.placaReserva) {
+          placasMap[placaEfetiva].comoReserva = true;
+        }
+      }
+
+      if (r.data >= ultimaData) {
+        ultimaData = r.data;
+        ultimoIdRegistro = r.id;
+      }
+
+      if (r.statusApresentacao === "NAO_APRESENTOU") {
+        minNaoAtendido += perdaTurnoMin;
+        eventosPerda.push({
+          idRegistro: r.id,
+          data: r.data,
+          tipoPerda: "NAO_APRESENTOU",
+          placa: r.placaPrincipal || spec?.placaTitular || "-",
+          placaReserva: r.placaReserva,
+          operador: r.operador || "-",
+          frenteServico: r.frenteServico || "-",
+          inicio: r.horarioProgramadoApresentacao || "07:00",
+          fim: "TURNO INTEGRAL",
+          duracaoMin: perdaTurnoMin,
+          motivo: r.motivoAtrasoApresentacao || "Não se apresentou na frente",
+          localParada: "BASE / NÃO APRESENTOU",
+          emAberto: false,
+        });
+      } else {
+        let somaParadasTurno = 0;
+        for (const c of r.corretivas || []) {
+          const dur = Math.max(0, Number(c.duracaoMin) || 0);
+          somaParadasTurno += dur;
+          if (c.emAberto) {
+            paradasAbertasCount++;
+            ultimoIdComParada = r.id;
+          } else if (!ultimoIdComParada && dur > 0) {
+            ultimoIdComParada = r.id;
+          }
+          eventosPerda.push({
+            idRegistro: r.id,
+            paradaId: c.paradaId,
+            data: r.data,
+            tipoPerda: "CORRETIVA_MANUT",
+            placa: r.placaPrincipal || spec?.placaTitular || "-",
+            placaReserva: r.placaReserva,
+            operador: r.operador || "-",
+            frenteServico: r.frenteServico || "-",
+            inicio: c.inicio || "07:00",
+            fim: c.emAberto ? "EM ABERTO" : c.fim || "-",
+            duracaoMin: dur,
+            motivo: c.motivo || c.servico || "Manutenção Corretiva",
+            localParada: c.localParada || r.frenteServico || "-",
+            emAberto: Boolean(c.emAberto),
+          });
+        }
+        const efetivoParada = Math.min(perdaTurnoMin, somaParadasTurno);
+        const efetivoAtraso = Math.max(0, perdaTurnoMin - efetivoParada);
+        minCorretivaManut += efetivoParada;
+        minAtrasoInicio += efetivoAtraso;
+
+        if (efetivoAtraso > 0) {
+          eventosPerda.push({
+            idRegistro: r.id,
+            data: r.data,
+            tipoPerda: "ATRASO_APRESENTACAO",
+            placa: r.placaPrincipal || spec?.placaTitular || "-",
+            placaReserva: r.placaReserva,
+            operador: r.operador || "-",
+            frenteServico: r.frenteServico || "-",
+            inicio: r.horarioProgramadoApresentacao || "07:00",
+            fim: r.horarioApresentacao || "07:00",
+            duracaoMin: efetivoAtraso,
+            motivo: r.motivoAtrasoApresentacao || "Atraso na apresentação",
+            localParada: `APRESENTAÇÃO / ${r.frenteServico || "FRENTE"}`,
+            emAberto: false,
+          });
+        }
+      }
+    }
+
+    eventosPerda.sort((a, b) => {
+      if (a.emAberto !== b.emAberto) return a.emAberto ? -1 : 1;
+      return b.data.localeCompare(a.data);
+    });
+
+    const saldoPossoPerder95Min = possoPerder5PctMin - jaPerdiCcoMin;
+    const horasRestantesMesMin = Math.max(0, horaPrevistaMesMin - jaPerdiCcoMin);
+    const saldoLimite95Ratio =
+      possoPerder5PctMin > 0 ? saldoPossoPerder95Min / possoPerder5PctMin : 0;
+    const aderenciaCcoRatio =
+      horaPrevistaMesMin > 0 ? horasRestantesMesMin / horaPrevistaMesMin : 1;
+    // Regra contratual da Memória de Cálculo (Coluna J): >= 95% paga 100% (1,000), abaixo de 95% glosa proporcional
+    const taxaAtendimentoRatio = aderenciaCcoRatio >= 0.95 ? 1 : aderenciaCcoRatio;
+
+    ccoAderenciaByQqp[item.tipoQqp] = aderenciaCcoRatio;
+
+    return {
+      ordem: item.ordem,
+      tipoQqp: item.tipoQqp,
+      linhaNome,
+      grupo: item.grupo,
+      frente: item.frente,
+      turnoMemoria: item.turno,
+      regimeDf: item.regimeDf,
+      placaTitularPadrao: spec?.placaTitular || "",
+      placaReservaPadrao: spec?.placaReserva,
+      placasRodaramCco: Object.values(placasMap).sort((a, b) => b.turnos - a.turnos),
+      horasDiaMin: horasTurnoMin,
+      horaPrevistaMesMin,
+      possoPerder5PctMin,
+      possoPerder10PctMin,
+      jaPerdiCcoMin,
+      minCorretivaManut,
+      minAtrasoInicio,
+      minNaoAtendido,
+      saldoPossoPerder95Min,
+      horasRestantesMesMin,
+      saldoLimite95Ratio,
+      aderenciaCcoRatio,
+      taxaAtendimentoRatio,
+      turnosApontadosCco: recs.length,
+      qtdEventosPerda: eventosPerda.length,
+      qtdDesviosRota,
+      paradasAbertasCount,
+      ultimoIdRegistro,
+      ultimoIdComParada,
+      perdasPorDiaMin,
+      eventosPerda,
+    };
+  });
+
+  const mediaAderenciaCcoRatio =
+    rows.length > 0
+      ? rows.reduce((acc, r) => acc + r.aderenciaCcoRatio, 0) / rows.length
+      : 1;
+  const mediaTaxaAtendimentoRatio =
+    rows.length > 0
+      ? rows.reduce((acc, r) => acc + r.taxaAtendimentoRatio, 0) / rows.length
+      : 1;
+  const totalPrevistoMesMin = rows.reduce((acc, r) => acc + r.horaPrevistaMesMin, 0);
+  const totalPossoPerder5PctMin = rows.reduce((acc, r) => acc + r.possoPerder5PctMin, 0);
+  const totalJaPerdiCcoMin = rows.reduce((acc, r) => acc + r.jaPerdiCcoMin, 0);
+  const totalSaldoPossoPerder95Min = totalPossoPerder5PctMin - totalJaPerdiCcoMin;
+  const totalRestanteMesMin = rows.reduce((acc, r) => acc + r.horasRestantesMesMin, 0);
+  const linhasAcima95Count = rows.filter((r) => r.aderenciaCcoRatio >= 0.95).length;
+  const linhasAbaixo95Count = rows.length - linhasAcima95Count;
+  const linhasComParadaAbertaCount = rows.filter((r) => r.paradasAbertasCount > 0).length;
+
+  return {
+    cycle,
+    diasMedicao,
+    horasTurnoMin,
+    preventivaMfeMin,
+    preventivaTpmMin,
+    rows,
+    mediaAderenciaCcoRatio,
+    mediaTaxaAtendimentoRatio,
+    totalPrevistoMesMin,
+    totalPossoPerder5PctMin,
+    totalJaPerdiCcoMin,
+    totalSaldoPossoPerder95Min,
+    totalRestanteMesMin,
+    linhasAcima95Count,
+    linhasAbaixo95Count,
+    linhasComParadaAbertaCount,
+    totalTurnosCicloCco: cycleRecords.length,
+    ccoAderenciaByQqp,
+  };
 }
 
 export async function fetchRegistros(query: Record<string, string>): Promise<{
