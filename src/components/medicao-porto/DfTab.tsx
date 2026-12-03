@@ -7,6 +7,8 @@ import {
   Search,
   Table2,
   LayoutGrid,
+  FileText,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -29,6 +31,11 @@ import {
   formatPct,
   formatShortDayMonth,
 } from '@/lib/medicao-porto-service';
+import {
+  exportAderenciaLinhasPdf,
+  exportAderenciaLinhasPng,
+  type CleanAderenciaReportPayload,
+} from '@/lib/aderencia-share-export';
 
 interface DfTabProps {
   cycle: MedicaoCycle;
@@ -83,6 +90,44 @@ export function DfTab({
     [dfResult.rows]
   );
   const countAbaixo95 = dfResult.rows.length - countAcima95;
+
+  const buildCleanDfSharePayload = (): CleanAderenciaReportPayload => {
+    const prevMin = filteredRows.reduce((s, r) => s + r.totalHorasMetaMin, 0);
+    const possoMin = filteredRows.reduce((s, r) => s + r.limitePerda5PctMin, 0);
+    const perdiMin = filteredRows.reduce((s, r) => s + r.perdasMin, 0);
+    const mediaAder =
+      filteredRows.length > 0
+        ? filteredRows.reduce((s, r) => s + r.aderenciaTotalRatio, 0) / filteredRows.length
+        : 1;
+    const okCnt = filteredRows.filter((r) => r.aderenciaTotalRatio >= 0.95).length;
+
+    return {
+      titulo: 'Aderência (DF) por Linha de Atendimento — Medição Porto',
+      subtitulo:
+        frenteFilter !== 'ALL'
+          ? `Frente ${frenteFilter} • Meta Contratual ≥ 95%`
+          : 'Meta Contratual ≥ 95%',
+      cicloLabel: `Ciclo ${cycle.fullLabel}`,
+      mediaAderenciaRatio: mediaAder,
+      totalPrevistaMin: prevMin,
+      totalPossoPerderMin: possoMin,
+      totalPerdidoMin: perdiMin,
+      linhasOkCount: okCnt,
+      linhasAbaixoCount: filteredRows.length - okCnt,
+      rows: filteredRows.map((r) => ({
+        ordem: r.ordem,
+        linhaNome: r.tipoQqp,
+        frente: r.frente,
+        regime: r.regimeDf,
+        previstaMin: r.totalHorasMetaMin,
+        possoPerderMin: r.limitePerda5PctMin,
+        perdidoMin: r.perdasMin,
+        saldo95Min: r.restanteEm95Min,
+        aderenciaRatio: r.aderenciaTotalRatio,
+      })),
+      fileBaseName: `Aderencia_DF_Medicao_${cycle.key}`,
+    };
+  };
 
   return (
     <div className="space-y-4">
@@ -241,6 +286,27 @@ export function DfTab({
                   Matriz Diária (21 a 20)
                 </button>
               </div>
+
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 text-xs gap-1.5"
+                onClick={() => exportAderenciaLinhasPdf(buildCleanDfSharePayload())}
+                title="Exportar relatório limpo de Aderência em PDF"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                PDF Clean
+              </Button>
+
+              <Button
+                size="sm"
+                className="h-9 text-xs gap-1.5"
+                onClick={() => exportAderenciaLinhasPng(buildCleanDfSharePayload())}
+                title="Baixar imagem executiva limpa de Aderência em PNG (WhatsApp / E-mail)"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                PNG Clean
+              </Button>
 
               {canEdit && (
                 <Button

@@ -1,24 +1,34 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { ChevronRight, ChevronDown, FileText, Image as ImageIcon } from "lucide-react";
 import { useBusato, formatBrDate } from "@/contexts/BusatoContext";
 import {
   fetchCcoDfMensalCiclo,
   type CcoDfMensalCycleResult,
-  type CcoDfMensalLinhaRow,
 } from "@/lib/busato-service";
 import {
   listCycleOptions,
   shiftCycleKey,
-  formatMinutesToHHMM,
-  formatMinutesToHHMMSS,
   formatPct,
-  formatShortDayMonth,
 } from "@/lib/medicao-porto-service";
+import {
+  fmtCleanHM,
+  exportAderenciaLinhasPdf,
+  exportAderenciaLinhasPng,
+  type CleanAderenciaReportPayload,
+} from "@/lib/aderencia-share-export";
 
 function normalizeSearchText(str: string): string {
   return String(str || "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toUpperCase();
+}
+
+function formatCleanLineName(raw: string): string {
+  return String(raw || "")
+    .replace(/_/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function AderenciaLinhaAtendimentoCard() {
@@ -28,18 +38,16 @@ export function AderenciaLinhaAtendimentoCard() {
   const [data, setData] = useState<CcoDfMensalCycleResult | null>(null);
   const [loadingCycle, setLoadingCycle] = useState<boolean>(true);
 
-  const [viewMode, setViewMode] = useState<"LINHAS" | "MATRIZ_DIARIA">("LINHAS");
   const [statusFilter, setStatusFilter] = useState<
     "TODAS" | "ABAIXO_95" | "COM_PERDA" | "NA_META"
   >("TODAS");
   const [frenteFilter, setFrenteFilter] = useState<"ALL" | "MFE" | "TPM">("ALL");
-  const [sortBy, setSortBy] = useState<
-    "ORDEM_CONTRATO" | "ADERENCIA_ASC" | "PERDA_DESC" | "SALDO_ASC"
-  >("ORDEM_CONTRATO");
+  const [sortBy, setSortBy] = useState<"ORDEM_CONTRATO" | "ADERENCIA_ASC" | "PERDA_DESC">(
+    "ORDEM_CONTRATO"
+  );
   const [busca, setBusca] = useState<string>("");
   const [expandedQqp, setExpandedQqp] = useState<string | null>(null);
 
-  // Recalcula automaticamente sempre que o ciclo mudar ou novos apontamentos/paradas forem salvos no CCO (`analytics`)
   useEffect(() => {
     let active = true;
     setLoadingCycle(true);
@@ -66,7 +74,6 @@ export function AderenciaLinhaAtendimentoCard() {
   );
 
   const rows = data?.rows || [];
-
   const comPerdaCount = useMemo(
     () => rows.filter((r) => r.jaPerdiCcoMin > 0).length,
     [rows]
@@ -86,9 +93,7 @@ export function AderenciaLinhaAtendimentoCard() {
       if (tokens.length > 0) {
         const placasTxt = r.placasRodaramCco.map((p) => p.placa).join(" ");
         const hay = normalizeSearchText(
-          `${r.ordem} ${r.linhaNome} ${r.tipoQqp} ${r.grupo} ${r.frente} ${r.placaTitularPadrao} ${
-            r.placaReservaPadrao || ""
-          } ${placasTxt}`
+          `${r.ordem} ${r.linhaNome} ${r.grupo} ${r.frente} ${r.placaTitularPadrao} ${placasTxt}`
         );
         if (!tokens.every((tk) => hay.includes(tk))) return false;
       }
@@ -102,9 +107,6 @@ export function AderenciaLinhaAtendimentoCard() {
       if (sortBy === "PERDA_DESC") {
         return b.jaPerdiCcoMin - a.jaPerdiCcoMin || a.ordem - b.ordem;
       }
-      if (sortBy === "SALDO_ASC") {
-        return a.saldoPossoPerder95Min - b.saldoPossoPerder95Min || a.ordem - b.ordem;
-      }
       return a.ordem - b.ordem;
     });
   }, [rows, frenteFilter, statusFilter, busca, sortBy]);
@@ -115,333 +117,268 @@ export function AderenciaLinhaAtendimentoCard() {
     const possoMin = filteredRows.reduce((s, r) => s + r.possoPerder5PctMin, 0);
     const perdiMin = filteredRows.reduce((s, r) => s + r.jaPerdiCcoMin, 0);
     const saldoMin = possoMin - perdiMin;
-    const restMin = filteredRows.reduce((s, r) => s + r.horasRestantesMesMin, 0);
     const mediaAder =
       count > 0 ? filteredRows.reduce((s, r) => s + r.aderenciaCcoRatio, 0) / count : 1;
-    const mediaTaxa =
-      count > 0 ? filteredRows.reduce((s, r) => s + r.taxaAtendimentoRatio, 0) / count : 1;
-    return { count, prevMin, possoMin, perdiMin, saldoMin, restMin, mediaAder, mediaTaxa };
+    const okCount = filteredRows.filter((r) => r.aderenciaCcoRatio >= 0.95).length;
+    return {
+      count,
+      prevMin,
+      possoMin,
+      perdiMin,
+      saldoMin,
+      mediaAder,
+      okCount,
+      abaixoCount: count - okCount,
+    };
   }, [filteredRows]);
+
+  const buildSharePayload = (): CleanAderenciaReportPayload | null => {
+    if (!data) return null;
+    return {
+      titulo: "Aderência por Linha de Atendimento — CCO Porto",
+      subtitulo:
+        frenteFilter !== "ALL"
+          ? `Frente ${frenteFilter} • Meta Contratual ≥ 95%`
+          : "Meta Contratual ≥ 95%",
+      cicloLabel: `Ciclo ${data.cycle.fullLabel}`,
+      mediaAderenciaRatio: totalsFiltered.mediaAder,
+      totalPrevistaMin: totalsFiltered.prevMin,
+      totalPossoPerderMin: totalsFiltered.possoMin,
+      totalPerdidoMin: totalsFiltered.perdiMin,
+      linhasOkCount: totalsFiltered.okCount,
+      linhasAbaixoCount: totalsFiltered.abaixoCount,
+      rows: filteredRows.map((r) => ({
+        ordem: r.ordem,
+        linhaNome: formatCleanLineName(r.linhaNome),
+        frente: r.frente,
+        regime: r.regimeDf,
+        previstaMin: r.horaPrevistaMesMin,
+        possoPerderMin: r.possoPerder5PctMin,
+        perdidoMin: r.jaPerdiCcoMin,
+        saldo95Min: r.saldoPossoPerder95Min,
+        aderenciaRatio: r.aderenciaCcoRatio,
+      })),
+      fileBaseName: `Aderencia_Linhas_CCO_${data.cycle.key}`,
+    };
+  };
+
+  const handleExportPdf = () => {
+    const p = buildSharePayload();
+    if (p) exportAderenciaLinhasPdf(p);
+  };
+
+  const handleExportPng = () => {
+    const p = buildSharePayload();
+    if (p) exportAderenciaLinhasPng(p);
+  };
 
   const mediaGlobalOk = (data?.mediaAderenciaCcoRatio ?? 1) >= 0.95;
 
-  const renderLossBreakdownBadges = (r: CcoDfMensalLinhaRow) => {
-    if (r.jaPerdiCcoMin <= 0) return null;
-    return (
+  return (
+    <div className="panel-card" style={{ marginBottom: 14, padding: "16px 18px" }}>
+      {/* Cabeçalho Clean */}
       <div
         style={{
           display: "flex",
-          gap: 5,
+          alignItems: "center",
+          justifyContent: "space-between",
           flexWrap: "wrap",
-          justifyContent: "flex-end",
-          marginTop: 2,
-          fontSize: 10,
+          gap: 10,
+          paddingBottom: 12,
+          marginBottom: 14,
+          borderBottom: "1px solid var(--border-subtle)",
         }}
       >
-        {r.minCorretivaManut > 0 && (
-          <span style={{ color: "#e11d48", fontWeight: 700 }} title="Corretiva / Manutenção">
-            🔧 {formatMinutesToHHMM(r.minCorretivaManut)}
-          </span>
-        )}
-        {r.minAtrasoInicio > 0 && (
-          <span style={{ color: "#d97706", fontWeight: 700 }} title="Atraso / Desvio Início">
-            ⏰ {formatMinutesToHHMM(r.minAtrasoInicio)}
-          </span>
-        )}
-        {r.minNaoAtendido > 0 && (
-          <span style={{ color: "#991b1b", fontWeight: 800 }} title="Não Apresentou / Falta">
-            🚫 {formatMinutesToHHMM(r.minNaoAtendido)}
-          </span>
-        )}
-      </div>
-    );
-  };
-
-  return (
-    <div className="panel-card" style={{ marginBottom: 14 }}>
-      {/* Cabeçalho com Seletor de Ciclo Mensal 21 a 20 (igual Medição Porto) */}
-      <div className="panel-header">
         <div>
-          <div className="panel-title">
-            🎯 Aderência Mensal por Linha de Atendimento — Ciclo 21 a 20 (Base CCO)
-          </div>
-          <div className="panel-subtitle">
-            Mesma regra da <strong>DF / Memória de Cálculo da Medição Porto</strong>: Hora Prevista
-            do Mês, Franquia de <strong>5% que posso perder (meta 95%)</strong>, Quanto já perdi nos
-            apontamentos do <strong>CCO</strong> (corretiva, manutenção, atraso, desvio/falta) e
-            Taxa de Atendimento
-          </div>
+          <h3
+            style={{
+              fontSize: 15,
+              fontWeight: 700,
+              color: "var(--text-primary)",
+              margin: 0,
+              letterSpacing: "-0.2px",
+            }}
+          >
+            Aderência Mensal por Linha de Atendimento
+          </h3>
+          <p style={{ fontSize: 11.5, color: "var(--text-muted)", margin: "2px 0 0 0" }}>
+            Ciclo 21 a 20 • Hora prevista do mês, franquia de 5% e horas perdidas no CCO
+          </p>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          {/* Seletor de Ciclo 21..20 */}
+          {/* Seletor de Ciclo Clean */}
           <div
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: 4,
-              background: "hsl(var(--muted) / 0.55)",
+              gap: 2,
+              background: "var(--bg-surface)",
               border: "1px solid var(--border-color)",
               borderRadius: 8,
-              padding: "3px 5px",
+              padding: "2px 4px",
             }}
           >
             <button
               type="button"
               className="btn btn-outline btn-xs"
-              title="Ciclo anterior (21 a 20)"
+              style={{ border: "none", padding: "3px 7px" }}
               onClick={() =>
                 effectiveCycleKey && setCycleKey(shiftCycleKey(effectiveCycleKey, -1))
               }
             >
-              ◀
+              ‹
             </button>
             <select
               className="form-control"
               style={{
                 border: "none",
                 background: "transparent",
-                fontWeight: 800,
-                fontSize: 11.5,
-                padding: "2px 6px",
-                minWidth: 235,
+                fontWeight: 600,
+                fontSize: 12,
+                padding: "3px 6px",
+                minWidth: 220,
               }}
               value={effectiveCycleKey || ""}
               onChange={(e) => setCycleKey(e.target.value)}
             >
               {cycleOptions.map((c) => (
                 <option key={c.key} value={c.key}>
-                  📅 {c.fullLabel}
+                  {c.fullLabel}
                 </option>
               ))}
             </select>
             <button
               type="button"
               className="btn btn-outline btn-xs"
-              title="Próximo ciclo (21 a 20)"
+              style={{ border: "none", padding: "3px 7px" }}
               onClick={() =>
                 effectiveCycleKey && setCycleKey(shiftCycleKey(effectiveCycleKey, 1))
               }
             >
-              ▶
+              ›
             </button>
           </div>
 
-          {/* Alternador Tabela Mensal x Matriz Diária 21..20 */}
-          <div style={{ display: "inline-flex", gap: 4 }}>
-            <button
-              type="button"
-              className={`btn btn-xs ${viewMode === "LINHAS" ? "btn-primary" : "btn-outline"}`}
-              onClick={() => setViewMode("LINHAS")}
-            >
-              📋 Linhas de Atendimento ({rows.length})
-            </button>
-            <button
-              type="button"
-              className={`btn btn-xs ${
-                viewMode === "MATRIZ_DIARIA" ? "btn-primary" : "btn-outline"
-              }`}
-              onClick={() => setViewMode("MATRIZ_DIARIA")}
-            >
-              🗓️ Matriz Diária (21 a 20)
-            </button>
-          </div>
+          {/* Botões de Compartilhamento Clean: PDF e PNG */}
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={{ gap: 6, fontSize: 12, padding: "5px 11px" }}
+            onClick={handleExportPdf}
+            title="Baixar relatório limpo em PDF para compartilhar"
+          >
+            <FileText size={14} />
+            PDF
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ gap: 6, fontSize: 12, padding: "5px 11px" }}
+            onClick={handleExportPng}
+            title="Baixar imagem executiva limpa em PNG para WhatsApp / E-mail"
+          >
+            <ImageIcon size={14} />
+            PNG
+          </button>
         </div>
       </div>
 
-      {/* 5 Cards Executivos do Ciclo Mensal CCO */}
+      {/* 4 Indicadores Minimalistas */}
       {data && (
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
             gap: 10,
-            marginBottom: 12,
+            marginBottom: 14,
           }}
         >
           <div
             style={{
+              background: "hsl(var(--muted) / 0.3)",
               border: "1px solid var(--border-subtle)",
-              borderLeft: `4px solid ${mediaGlobalOk ? "#16a34a" : "#e11d48"}`,
-              borderRadius: 10,
-              padding: "10px 12px",
-              background: "var(--bg-surface)",
+              borderRadius: 8,
+              padding: "10px 14px",
             }}
           >
-            <div
-              style={{
-                fontSize: 10.5,
-                fontWeight: 800,
-                textTransform: "uppercase",
-                color: "var(--text-muted)",
-              }}
-            >
-              Minha Aderência Média (DF CCO)
+            <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 600 }}>
+              Aderência Média
             </div>
             <div
               style={{
-                fontSize: 22,
-                fontWeight: 900,
-                color: mediaGlobalOk ? "#16a34a" : "#e11d48",
-                fontFamily: "'JetBrains Mono','Consolas',monospace",
+                fontSize: 20,
+                fontWeight: 800,
+                color: mediaGlobalOk ? "#15803d" : "#dc2626",
                 marginTop: 2,
               }}
             >
               {formatPct(data.mediaAderenciaCcoRatio)}
             </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
-              Taxa Medição: <strong>{formatPct(data.mediaTaxaAtendimentoRatio)}</strong> •{" "}
-              {data.diasMedicao} dias
+          </div>
+
+          <div
+            style={{
+              background: "hsl(var(--muted) / 0.3)",
+              border: "1px solid var(--border-subtle)",
+              borderRadius: 8,
+              padding: "10px 14px",
+            }}
+          >
+            <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 600 }}>
+              Hora Prevista Mês
+            </div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: "var(--text-primary)", marginTop: 2 }}>
+              {fmtCleanHM(data.totalPrevistoMesMin)}h
             </div>
           </div>
 
           <div
             style={{
+              background: "hsl(var(--muted) / 0.3)",
               border: "1px solid var(--border-subtle)",
-              borderLeft: "4px solid #0284c7",
-              borderRadius: 10,
-              padding: "10px 12px",
-              background: "var(--bg-surface)",
+              borderRadius: 8,
+              padding: "10px 14px",
             }}
           >
-            <div
-              style={{
-                fontSize: 10.5,
-                fontWeight: 800,
-                textTransform: "uppercase",
-                color: "var(--text-muted)",
-              }}
-            >
-              Hora Prevista do Mês (AW)
+            <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 600 }}>
+              Posso Perder (5%)
             </div>
-            <div
-              style={{
-                fontSize: 20,
-                fontWeight: 900,
-                color: "var(--text-primary)",
-                fontFamily: "'JetBrains Mono','Consolas',monospace",
-                marginTop: 2,
-              }}
-            >
-              {formatMinutesToHHMMSS(data.totalPrevistoMesMin)}
-            </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
-              {data.rows.length} linhas • {formatMinutesToHHMM(data.horasTurnoMin)}/turno (− prev.)
+            <div style={{ fontSize: 20, fontWeight: 800, color: "var(--text-primary)", marginTop: 2 }}>
+              {fmtCleanHM(data.totalPossoPerder5PctMin)}h
             </div>
           </div>
 
           <div
             style={{
+              background: "hsl(var(--muted) / 0.3)",
               border: "1px solid var(--border-subtle)",
-              borderLeft: "4px solid #7c3aed",
-              borderRadius: 10,
-              padding: "10px 12px",
-              background: "var(--bg-surface)",
+              borderRadius: 8,
+              padding: "10px 14px",
             }}
           >
-            <div
-              style={{
-                fontSize: 10.5,
-                fontWeight: 800,
-                textTransform: "uppercase",
-                color: "var(--text-muted)",
-              }}
-            >
-              Posso Perder no Mês (Limite 5%)
+            <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 600 }}>
+              Perdido no CCO • Meta 95%
             </div>
-            <div
-              style={{
-                fontSize: 20,
-                fontWeight: 900,
-                color: "#7c3aed",
-                fontFamily: "'JetBrains Mono','Consolas',monospace",
-                marginTop: 2,
-              }}
-            >
-              {formatMinutesToHHMMSS(data.totalPossoPerder5PctMin)}
-            </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
-              Tolerância s/ glosa p/ manter ≥ 95%
-            </div>
-          </div>
-
-          <div
-            style={{
-              border: "1px solid var(--border-subtle)",
-              borderLeft: "4px solid #d97706",
-              borderRadius: 10,
-              padding: "10px 12px",
-              background: "var(--bg-surface)",
-            }}
-          >
-            <div
-              style={{
-                fontSize: 10.5,
-                fontWeight: 800,
-                textTransform: "uppercase",
-                color: "var(--text-muted)",
-              }}
-            >
-              Quanto Já Perdi no CCO (AJ)
-            </div>
-            <div
-              style={{
-                fontSize: 20,
-                fontWeight: 900,
-                color: data.totalJaPerdiCcoMin > 0 ? "#d97706" : "#16a34a",
-                fontFamily: "'JetBrains Mono','Consolas',monospace",
-                marginTop: 2,
-              }}
-            >
-              {formatMinutesToHHMMSS(data.totalJaPerdiCcoMin)}
-            </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
-              Saldo 95%:{" "}
-              <strong
+            <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginTop: 2 }}>
+              <span
                 style={{
-                  color: data.totalSaldoPossoPerder95Min < 0 ? "#e11d48" : "#16a34a",
+                  fontSize: 20,
+                  fontWeight: 800,
+                  color: data.totalJaPerdiCcoMin > 0 ? "#d97706" : "var(--text-primary)",
                 }}
               >
-                {formatMinutesToHHMMSS(data.totalSaldoPossoPerder95Min)}
-              </strong>
-            </div>
-          </div>
-
-          <div
-            style={{
-              border: "1px solid var(--border-subtle)",
-              borderLeft: `4px solid ${data.linhasAbaixo95Count > 0 ? "#e11d48" : "#16a34a"}`,
-              borderRadius: 10,
-              padding: "10px 12px",
-              background: "var(--bg-surface)",
-            }}
-          >
-            <div
-              style={{
-                fontSize: 10.5,
-                fontWeight: 800,
-                textTransform: "uppercase",
-                color: "var(--text-muted)",
-              }}
-            >
-              Status Regra Contratual 95%
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4 }}>
-              <span style={{ fontSize: 15, fontWeight: 900, color: "#16a34a" }}>
-                🟢 {data.linhasAcima95Count} OK
+                {fmtCleanHM(data.totalJaPerdiCcoMin)}h
               </span>
-              <span style={{ fontSize: 15, fontWeight: 900, color: "#e11d48" }}>
-                🔴 {data.linhasAbaixo95Count} &lt;95%
+              <span style={{ fontSize: 11.5, color: "var(--text-muted)", fontWeight: 600 }}>
+                ({data.linhasAcima95Count} OK / {data.linhasAbaixo95Count} &lt;95%)
               </span>
-            </div>
-            <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 3 }}>
-              {data.totalTurnosCicloCco} turnos CCO apontados no ciclo
             </div>
           </div>
         </div>
       )}
 
-      {/* Barra de Filtros Rápidos, Busca e Ordenação */}
+      {/* Barra de Filtros Discreta */}
       <div
         style={{
           display: "flex",
@@ -452,103 +389,100 @@ export function AderenciaLinhaAtendimentoCard() {
           marginBottom: 10,
         }}
       >
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-          <button
-            type="button"
-            className={`btn btn-xs ${statusFilter === "TODAS" ? "btn-primary" : "btn-outline"}`}
-            onClick={() => setStatusFilter("TODAS")}
-          >
-            Todas ({rows.length})
-          </button>
-          <button
-            type="button"
-            className={`btn btn-xs ${statusFilter === "ABAIXO_95" ? "btn-rose" : "btn-outline"}`}
-            onClick={() => setStatusFilter("ABAIXO_95")}
-          >
-            🔴 Estouraram 95% / Glosa ({data?.linhasAbaixo95Count || 0})
-          </button>
-          <button
-            type="button"
-            className={`btn btn-xs ${statusFilter === "COM_PERDA" ? "btn-amber" : "btn-outline"}`}
-            onClick={() => setStatusFilter("COM_PERDA")}
-          >
-            ⚠️ Já Tiveram Perda CCO ({comPerdaCount})
-          </button>
-          <button
-            type="button"
-            className={`btn btn-xs ${statusFilter === "NA_META" ? "btn-emerald" : "btn-outline"}`}
-            onClick={() => setStatusFilter("NA_META")}
-          >
-            🟢 Sem Glosa ≥ 95% ({data?.linhasAcima95Count || 0})
-          </button>
+        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+          {(
+            [
+              ["TODAS", `Todas (${rows.length})`],
+              ["ABAIXO_95", `Abaixo de 95% (${data?.linhasAbaixo95Count || 0})`],
+              ["COM_PERDA", `Com Perda (${comPerdaCount})`],
+              ["NA_META", `Na Meta (${data?.linhasAcima95Count || 0})`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setStatusFilter(id)}
+              style={{
+                padding: "4px 10px",
+                borderRadius: 6,
+                fontSize: 11.5,
+                fontWeight: statusFilter === id ? 700 : 500,
+                border: "1px solid",
+                borderColor:
+                  statusFilter === id ? "var(--accent-blue)" : "var(--border-subtle)",
+                background:
+                  statusFilter === id ? "hsl(var(--primary) / 0.1)" : "transparent",
+                color:
+                  statusFilter === id ? "var(--accent-blue)" : "var(--text-secondary)",
+                cursor: "pointer",
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
           <select
             className="form-control"
-            style={{ width: 135, padding: "4px 8px", fontSize: 11.5 }}
+            style={{ width: 120, padding: "4px 8px", fontSize: 11.5 }}
             value={frenteFilter}
             onChange={(e) => setFrenteFilter(e.target.value as "ALL" | "MFE" | "TPM")}
           >
             <option value="ALL">Todas Frentes</option>
-            <option value="MFE">Frente MFE</option>
-            <option value="TPM">Frente TPM</option>
+            <option value="MFE">MFE</option>
+            <option value="TPM">TPM</option>
           </select>
 
           <select
             className="form-control"
-            style={{ width: 195, padding: "4px 8px", fontSize: 11.5 }}
+            style={{ width: 165, padding: "4px 8px", fontSize: 11.5 }}
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as any)}
           >
-            <option value="ORDEM_CONTRATO">Ordem Memória (1 a 34)</option>
-            <option value="ADERENCIA_ASC">Menor Aderência (%)</option>
-            <option value="PERDA_DESC">Maior Hora Já Perdida</option>
-            <option value="SALDO_ASC">Menor Saldo p/ Perder (95%)</option>
+            <option value="ORDEM_CONTRATO">Ordem 1 a 34</option>
+            <option value="ADERENCIA_ASC">Menor Aderência</option>
+            <option value="PERDA_DESC">Maior Perda</option>
           </select>
 
           <input
             type="text"
             className="form-control"
-            style={{ width: 255, padding: "4px 10px", fontSize: 11.5 }}
-            placeholder="🔍 Ex: caminhão pipa 01, mini 01, MC708..."
+            style={{ width: 215, padding: "4px 10px", fontSize: 11.5 }}
+            placeholder="Buscar linha..."
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
           />
         </div>
       </div>
 
+      {/* Tabela Clean — 1 Linha por Equipamento, Sem Poluição Visual */}
       {loadingCycle && !data ? (
-        <p style={{ padding: 24, textAlign: "center", color: "var(--text-secondary)" }}>
-          Calculando aderência mensal das linhas de atendimento...
+        <p style={{ padding: 24, textAlign: "center", color: "var(--text-muted)", fontSize: 12 }}>
+          Carregando aderência do ciclo...
         </p>
-      ) : viewMode === "LINHAS" ? (
-        /* VISÃO 1: TABELA MENSAL POR LINHA DE ATENDIMENTO (IGUAL DF / MEMÓRIA DE CÁLCULO) */
+      ) : (
         <div className="table-responsive">
-          <table className="data-table">
+          <table className="data-table" style={{ fontSize: 12 }}>
             <thead>
               <tr>
-                <th style={{ width: 36 }}>#</th>
-                <th>Linha de Atendimento (QQP)</th>
-                <th style={{ textAlign: "center" }}>Frente / Turno</th>
-                <th style={{ textAlign: "right" }}>Hora Prevista Mês</th>
-                <th style={{ textAlign: "right" }}>Posso Perder (5%)</th>
-                <th style={{ textAlign: "right" }}>Já Perdi no CCO</th>
-                <th style={{ textAlign: "right" }}>Saldo p/ Perder (95%)</th>
-                <th style={{ textAlign: "right" }}>Hora Efetiva Mês</th>
-                <th style={{ minWidth: 155 }}>Minha Aderência</th>
-                <th style={{ textAlign: "center" }}>Taxa Atendimento</th>
-                <th style={{ textAlign: "center" }}>Extrato CCO</th>
+                <th style={{ padding: "9px 12px" }}>Linha de Atendimento</th>
+                <th style={{ textAlign: "center", width: 70 }}>Turno</th>
+                <th style={{ textAlign: "right", width: 110 }}>Prevista</th>
+                <th style={{ textAlign: "right", width: 115 }}>Posso Perder</th>
+                <th style={{ textAlign: "right", width: 105 }}>Perdido</th>
+                <th style={{ textAlign: "right", width: 110 }}>Saldo 95%</th>
+                <th style={{ textAlign: "right", width: 155, paddingRight: 14 }}>Aderência</th>
               </tr>
             </thead>
             <tbody>
               {filteredRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={11}
-                    style={{ textAlign: "center", padding: 24, color: "var(--text-secondary)" }}
+                    colSpan={7}
+                    style={{ textAlign: "center", padding: 24, color: "var(--text-muted)" }}
                   >
-                    Nenhuma linha de atendimento encontrada para o filtro informado.
+                    Nenhuma linha encontrada.
                   </td>
                 </tr>
               ) : (
@@ -556,413 +490,215 @@ export function AderenciaLinhaAtendimentoCard() {
                   const below95 = r.aderenciaCcoRatio < 0.95;
                   const isExpanded = expandedQqp === r.tipoQqp;
                   const pctNum = r.aderenciaCcoRatio * 100;
-                  const barColor = below95 ? "#e11d48" : pctNum < 97 ? "#d97706" : "#10b981";
 
                   return (
                     <React.Fragment key={r.tipoQqp}>
                       <tr
                         style={{
-                          cursor: "pointer",
-                          ...(r.paradasAbertasCount > 0
-                            ? { background: "rgba(244, 63, 94, 0.08)" }
-                            : below95
-                            ? { background: "rgba(244, 63, 94, 0.04)" }
-                            : {}),
+                          cursor: r.qtdEventosPerda > 0 ? "pointer" : "default",
+                          ...(below95 ? { background: "rgba(244, 63, 94, 0.035)" } : {}),
                         }}
-                        onClick={() =>
-                          setExpandedQqp((prev) => (prev === r.tipoQqp ? null : r.tipoQqp))
+                        onClick={() => {
+                          if (r.qtdEventosPerda > 0) {
+                            setExpandedQqp((prev) => (prev === r.tipoQqp ? null : r.tipoQqp));
+                          }
+                        }}
+                        title={
+                          r.qtdEventosPerda > 0
+                            ? "Clique para ver os apontamentos de perda desta linha"
+                            : undefined
                         }
-                        title="Clique para expandir o extrato detalhado de perdas lançadas pelo CCO nesta linha"
                       >
-                        <td
-                          style={{
-                            fontFamily: "'JetBrains Mono','Consolas',monospace",
-                            color: "var(--text-muted)",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {r.ordem}
-                        </td>
-
-                        <td>
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 6,
-                              flexWrap: "wrap",
-                            }}
-                          >
-                            <strong style={{ fontSize: 12.5, color: "var(--text-primary)" }}>
-                              {r.linhaNome}
-                            </strong>
+                        <td style={{ padding: "8px 12px", whiteSpace: "nowrap" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            {r.qtdEventosPerda > 0 ? (
+                              isExpanded ? (
+                                <ChevronDown size={14} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
+                              ) : (
+                                <ChevronRight size={14} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
+                              )
+                            ) : (
+                              <span style={{ width: 14, display: "inline-block", flexShrink: 0 }} />
+                            )}
+                            <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
+                              {formatCleanLineName(r.linhaNome)}
+                            </span>
                             {r.paradasAbertasCount > 0 && (
-                              <span className="badge badge-danger" style={{ fontSize: 10 }}>
-                                <span className="pulse-dot" style={{ marginRight: 4 }} />
-                                EM PARADA AGORA
-                              </span>
+                              <span className="pulse-dot" title="Em parada aberta agora" />
                             )}
                           </div>
+                        </td>
+
+                        <td
+                          style={{
+                            textAlign: "center",
+                            color: "var(--text-muted)",
+                            fontFamily: "'JetBrains Mono','Consolas',monospace",
+                            fontSize: 11.5,
+                          }}
+                        >
+                          {r.regimeDf}
+                        </td>
+
+                        <td
+                          style={{
+                            textAlign: "right",
+                            fontFamily: "'JetBrains Mono','Consolas',monospace",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          {fmtCleanHM(r.horaPrevistaMesMin)}
+                        </td>
+
+                        <td
+                          style={{
+                            textAlign: "right",
+                            fontFamily: "'JetBrains Mono','Consolas',monospace",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          {fmtCleanHM(r.possoPerder5PctMin)}
+                        </td>
+
+                        <td
+                          style={{
+                            textAlign: "right",
+                            fontFamily: "'JetBrains Mono','Consolas',monospace",
+                            fontWeight: r.jaPerdiCcoMin > 0 ? 700 : 400,
+                            color:
+                              r.jaPerdiCcoMin <= 0
+                                ? "var(--text-muted)"
+                                : r.saldoPossoPerder95Min < 0
+                                ? "#dc2626"
+                                : "#d97706",
+                          }}
+                        >
+                          {r.jaPerdiCcoMin > 0 ? fmtCleanHM(r.jaPerdiCcoMin) : "—"}
+                        </td>
+
+                        <td
+                          style={{
+                            textAlign: "right",
+                            fontFamily: "'JetBrains Mono','Consolas',monospace",
+                            fontWeight: 600,
+                            color: r.saldoPossoPerder95Min < 0 ? "#dc2626" : "#15803d",
+                          }}
+                        >
+                          {fmtCleanHM(r.saldoPossoPerder95Min, true)}
+                        </td>
+
+                        <td style={{ paddingRight: 14 }}>
                           <div
                             style={{
                               display: "flex",
                               alignItems: "center",
-                              gap: 5,
-                              flexWrap: "wrap",
-                              marginTop: 3,
-                              fontSize: 10.5,
-                              color: "var(--text-muted)",
+                              justifyContent: "flex-end",
+                              gap: 8,
                             }}
                           >
-                            <span>{r.grupo}</span>
-                            {r.placasRodaramCco.length > 0 ? (
-                              r.placasRodaramCco.slice(0, 3).map((p) => (
-                                <span
-                                  key={p.placa}
-                                  className={p.comoReserva ? "badge badge-warning" : "badge-plate"}
-                                  style={{ fontSize: 10, padding: "1px 5px" }}
-                                >
-                                  {p.comoReserva ? "🔄 " : ""}
-                                  {p.placa} ({p.turnos}d)
-                                </span>
-                              ))
-                            ) : r.placaTitularPadrao ? (
-                              <span
-                                className="badge-plate"
-                                style={{ fontSize: 10, padding: "1px 5px", opacity: 0.7 }}
-                                title="Placa titular vinculada à linha"
-                              >
-                                {r.placaTitularPadrao}
-                              </span>
-                            ) : null}
-                          </div>
-                        </td>
-
-                        <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
-                          <span
-                            className={`badge ${
-                              r.frente === "TPM" ? "badge-purple" : "badge-info"
-                            }`}
-                          >
-                            {r.frente}
-                          </span>{" "}
-                          <span
-                            className={`badge ${
-                              r.regimeDf === "24h" ? "badge-warning" : "badge-info"
-                            }`}
-                            style={{ fontFamily: "'JetBrains Mono','Consolas',monospace" }}
-                          >
-                            {r.regimeDf}
-                          </span>
-                        </td>
-
-                        <td
-                          style={{
-                            textAlign: "right",
-                            fontFamily: "'JetBrains Mono','Consolas',monospace",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {formatMinutesToHHMMSS(r.horaPrevistaMesMin)}
-                        </td>
-
-                        <td
-                          style={{
-                            textAlign: "right",
-                            fontFamily: "'JetBrains Mono','Consolas',monospace",
-                            color: "#7c3aed",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {formatMinutesToHHMMSS(r.possoPerder5PctMin)}
-                        </td>
-
-                        <td
-                          style={{
-                            textAlign: "right",
-                            fontFamily: "'JetBrains Mono','Consolas',monospace",
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontWeight: 800,
-                              color:
-                                r.jaPerdiCcoMin > r.possoPerder5PctMin
-                                  ? "#e11d48"
-                                  : r.jaPerdiCcoMin > 0
-                                  ? "#d97706"
-                                  : "var(--text-muted)",
-                            }}
-                          >
-                            {formatMinutesToHHMMSS(r.jaPerdiCcoMin)}
-                          </div>
-                          {renderLossBreakdownBadges(r)}
-                        </td>
-
-                        <td
-                          style={{
-                            textAlign: "right",
-                            fontFamily: "'JetBrains Mono','Consolas',monospace",
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontWeight: 800,
-                              color: r.saldoPossoPerder95Min < 0 ? "#e11d48" : "#16a34a",
-                            }}
-                          >
-                            {r.saldoPossoPerder95Min > 0 ? "+" : ""}
-                            {formatMinutesToHHMMSS(r.saldoPossoPerder95Min)}
-                          </div>
-                          <div style={{ fontSize: 10, color: "var(--text-muted)" }}>
-                            {formatPct(r.saldoLimite95Ratio, true, 0)} da franquia
-                          </div>
-                        </td>
-
-                        <td
-                          style={{
-                            textAlign: "right",
-                            fontFamily: "'JetBrains Mono','Consolas',monospace",
-                            fontWeight: 700,
-                          }}
-                        >
-                          {formatMinutesToHHMMSS(r.horasRestantesMesMin)}
-                        </td>
-
-                        <td>
-                          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                            <div style={{ width: 48 }}>
+                              <div className="progress-bar" style={{ marginTop: 0, height: 5 }}>
+                                <div
+                                  className="progress-fill"
+                                  style={{
+                                    width: `${Math.min(100, Math.max(0, pctNum))}%`,
+                                    background: below95 ? "#ef4444" : "#10b981",
+                                  }}
+                                />
+                              </div>
+                            </div>
                             <span
                               className={`badge ${below95 ? "badge-danger" : "badge-success"}`}
                               style={{
                                 fontFamily: "'JetBrains Mono','Consolas',monospace",
-                                fontSize: 11.5,
-                                minWidth: 64,
+                                fontSize: 11,
+                                minWidth: 62,
                                 justifyContent: "center",
                               }}
                             >
                               {formatPct(r.aderenciaCcoRatio)}
                             </span>
-                            <div style={{ flex: 1, minWidth: 55 }}>
-                              <div className="progress-bar" style={{ marginTop: 0, height: 6 }}>
-                                <div
-                                  className="progress-fill"
-                                  style={{
-                                    width: `${Math.min(100, Math.max(0, pctNum))}%`,
-                                    background: barColor,
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
-                          {below95 ? (
-                            <div>
-                              <span
-                                className="badge badge-danger"
-                                style={{ fontFamily: "'JetBrains Mono','Consolas',monospace" }}
-                              >
-                                {formatPct(r.taxaAtendimentoRatio)} ({r.taxaAtendimentoRatio.toFixed(3).replace(".", ",")})
-                              </span>
-                              <div style={{ fontSize: 9.5, color: "#e11d48", fontWeight: 700, marginTop: 1 }}>
-                                COM GLOSA
-                              </div>
-                            </div>
-                          ) : (
-                            <div>
-                              <span
-                                className="badge badge-success"
-                                style={{ fontFamily: "'JetBrains Mono','Consolas',monospace" }}
-                              >
-                                100,00% (1,000)
-                              </span>
-                              <div style={{ fontSize: 9.5, color: "#16a34a", fontWeight: 700, marginTop: 1 }}>
-                                TAXA CHEIA
-                              </div>
-                            </div>
-                          )}
-                        </td>
-
-                        <td
-                          style={{ textAlign: "center", whiteSpace: "nowrap" }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div style={{ display: "inline-flex", gap: 4 }}>
-                            <button
-                              type="button"
-                              className={`btn btn-xs ${
-                                isExpanded
-                                  ? "btn-primary"
-                                  : r.qtdEventosPerda > 0
-                                  ? "btn-amber"
-                                  : "btn-outline"
-                              }`}
-                              onClick={() =>
-                                setExpandedQqp((prev) => (prev === r.tipoQqp ? null : r.tipoQqp))
-                              }
-                            >
-                              {isExpanded ? "▲ Ocultar" : `🔍 Perdas (${r.qtdEventosPerda})`}
-                            </button>
-                            {r.paradasAbertasCount > 0 && r.ultimoIdComParada && (
-                              <button
-                                type="button"
-                                className="btn btn-emerald btn-xs"
-                                onClick={() => openCloseStopModal(r.ultimoIdComParada!)}
-                              >
-                                ✅ Liberar
-                              </button>
-                            )}
                           </div>
                         </td>
                       </tr>
 
-                      {/* Linha Expandida: Extrato Detalhado das Perdas Lançadas pelo CCO naquela Linha */}
-                      {isExpanded && (
+                      {/* Detalhe sob demanda (só abre ao clicar na linha) */}
+                      {isExpanded && r.eventosPerda.length > 0 && (
                         <tr>
                           <td
-                            colSpan={11}
+                            colSpan={7}
                             style={{
-                              background: "hsl(var(--muted) / 0.35)",
-                              padding: "10px 14px",
-                              borderBottom: "2px solid var(--border-color)",
+                              background: "hsl(var(--muted) / 0.25)",
+                              padding: "10px 18px",
                             }}
                           >
                             <div
                               style={{
                                 display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                flexWrap: "wrap",
-                                gap: 8,
-                                marginBottom: 8,
+                                flexDirection: "column",
+                                gap: 6,
                               }}
                             >
-                              <div style={{ fontSize: 12, fontWeight: 800 }}>
-                                📋 Extrato de Perdas no CCO — {r.linhaNome} ({data?.cycle.shortRangeLabel})
-                              </div>
-                              <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                                Turnos apontados no CCO: <strong>{r.turnosApontadosCco}</strong> •
-                                Desvios de rota: <strong>{r.qtdDesviosRota}</strong> • Total perdido:{" "}
-                                <strong style={{ color: "#e11d48" }}>
-                                  {formatMinutesToHHMMSS(r.jaPerdiCcoMin)}
-                                </strong>
-                              </div>
+                              {r.eventosPerda.map((ev, idx) => (
+                                <div
+                                  key={`${ev.idRegistro}-${ev.paradaId || idx}`}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: 10,
+                                    flexWrap: "wrap",
+                                    fontSize: 11.5,
+                                    padding: "5px 10px",
+                                    borderRadius: 6,
+                                    background: "var(--bg-surface)",
+                                    border: "1px solid var(--border-subtle)",
+                                  }}
+                                >
+                                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                                    <strong>{formatBrDate(ev.data)}</strong>
+                                    <span style={{ color: "var(--text-muted)" }}>
+                                      {ev.placaReserva || ev.placa}
+                                    </span>
+                                    <span style={{ fontFamily: "'JetBrains Mono','Consolas',monospace" }}>
+                                      {ev.inicio}–{ev.emAberto ? "Aberto" : ev.fim}
+                                    </span>
+                                    <span style={{ color: "var(--text-secondary)" }}>
+                                      {ev.motivo}
+                                    </span>
+                                  </div>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                    <strong
+                                      style={{
+                                        color: "#dc2626",
+                                        fontFamily: "'JetBrains Mono','Consolas',monospace",
+                                      }}
+                                    >
+                                      -{fmtCleanHM(ev.duracaoMin)}
+                                    </strong>
+                                    {ev.emAberto ? (
+                                      <button
+                                        type="button"
+                                        className="btn btn-emerald btn-xs"
+                                        onClick={() =>
+                                          openCloseStopModal(ev.idRegistro, ev.paradaId)
+                                        }
+                                      >
+                                        Liberar
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="btn btn-outline btn-xs"
+                                        onClick={() => openFichaAtendimento(ev.idRegistro)}
+                                      >
+                                        Ver
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
                             </div>
-
-                            {r.eventosPerda.length === 0 ? (
-                              <div
-                                style={{
-                                  padding: "10px 12px",
-                                  borderRadius: 8,
-                                  background: "var(--bg-surface)",
-                                  border: "1px solid var(--border-subtle)",
-                                  fontSize: 11.5,
-                                  color: "#16a34a",
-                                  fontWeight: 700,
-                                }}
-                              >
-                                ✅ Nenhuma hora perdida registrada pelo CCO para esta linha neste
-                                ciclo (Aderência 100,00% — Franquia de{" "}
-                                {formatMinutesToHHMMSS(r.possoPerder5PctMin)} intacta).
-                              </div>
-                            ) : (
-                              <div className="table-responsive">
-                                <table className="data-table" style={{ fontSize: 11 }}>
-                                  <thead>
-                                    <tr>
-                                      <th>Data</th>
-                                      <th>Tipo de Perda</th>
-                                      <th>Placa</th>
-                                      <th>Operador</th>
-                                      <th>Local / Frente</th>
-                                      <th>Início → Fim</th>
-                                      <th style={{ textAlign: "right" }}>Horas Perdidas</th>
-                                      <th>Motivo / Serviço</th>
-                                      <th>Ação</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {r.eventosPerda.map((ev, idx) => (
-                                      <tr key={`${ev.idRegistro}-${ev.paradaId || idx}`}>
-                                        <td style={{ fontWeight: 700 }}>
-                                          {formatBrDate(ev.data)}
-                                        </td>
-                                        <td>
-                                          {ev.tipoPerda === "CORRETIVA_MANUT" ? (
-                                            <span className="badge badge-danger">
-                                              🔧 Corretiva / Manut.
-                                            </span>
-                                          ) : ev.tipoPerda === "ATRASO_APRESENTACAO" ? (
-                                            <span className="badge badge-warning">
-                                              ⏰ Atraso / Desvio
-                                            </span>
-                                          ) : (
-                                            <span className="badge badge-danger">
-                                              🚫 Não Apresentou
-                                            </span>
-                                          )}
-                                        </td>
-                                        <td>
-                                          <span className="badge-plate">
-                                            {ev.placaReserva || ev.placa}
-                                          </span>
-                                        </td>
-                                        <td>{ev.operador}</td>
-                                        <td>{ev.localParada}</td>
-                                        <td
-                                          style={{
-                                            fontFamily: "'JetBrains Mono','Consolas',monospace",
-                                          }}
-                                        >
-                                          {ev.inicio} →{" "}
-                                          {ev.emAberto ? (
-                                            <span style={{ color: "#e11d48", fontWeight: 800 }}>
-                                              EM ABERTO
-                                            </span>
-                                          ) : (
-                                            ev.fim
-                                          )}
-                                        </td>
-                                        <td
-                                          style={{
-                                            textAlign: "right",
-                                            fontFamily: "'JetBrains Mono','Consolas',monospace",
-                                            fontWeight: 800,
-                                            color: "#e11d48",
-                                          }}
-                                        >
-                                          {formatMinutesToHHMMSS(ev.duracaoMin)}
-                                        </td>
-                                        <td>{ev.motivo}</td>
-                                        <td style={{ whiteSpace: "nowrap" }}>
-                                          <div style={{ display: "flex", gap: 4 }}>
-                                            {ev.emAberto && (
-                                              <button
-                                                type="button"
-                                                className="btn btn-emerald btn-xs"
-                                                onClick={() =>
-                                                  openCloseStopModal(ev.idRegistro, ev.paradaId)
-                                                }
-                                              >
-                                                ✅ Liberar
-                                              </button>
-                                            )}
-                                            <button
-                                              type="button"
-                                              className="btn btn-outline btn-xs"
-                                              onClick={() => openFichaAtendimento(ev.idRegistro)}
-                                            >
-                                              📝 Ficha
-                                            </button>
-                                          </div>
-                                        </td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            )}
                           </td>
                         </tr>
                       )}
@@ -975,201 +711,66 @@ export function AderenciaLinhaAtendimentoCard() {
               <tfoot>
                 <tr
                   style={{
-                    background: "hsl(var(--muted) / 0.75)",
-                    fontWeight: 800,
+                    background: "hsl(var(--muted) / 0.45)",
+                    fontWeight: 700,
                     borderTop: "2px solid var(--border-color)",
                   }}
                 >
-                  <td colSpan={3} style={{ textAlign: "right", padding: "8px 10px" }}>
-                    CONSOLIDADO / MÉDIA ({totalsFiltered.count} LINHAS):
+                  <td style={{ padding: "9px 12px" }}>
+                    Consolidado ({totalsFiltered.count} linhas)
                   </td>
+                  <td />
                   <td
                     style={{
                       textAlign: "right",
                       fontFamily: "'JetBrains Mono','Consolas',monospace",
                     }}
                   >
-                    {formatMinutesToHHMMSS(totalsFiltered.prevMin)}
+                    {fmtCleanHM(totalsFiltered.prevMin)}
                   </td>
                   <td
                     style={{
                       textAlign: "right",
                       fontFamily: "'JetBrains Mono','Consolas',monospace",
-                      color: "#7c3aed",
+                      color: "var(--text-muted)",
                     }}
                   >
-                    {formatMinutesToHHMMSS(totalsFiltered.possoMin)}
+                    {fmtCleanHM(totalsFiltered.possoMin)}
                   </td>
                   <td
                     style={{
                       textAlign: "right",
                       fontFamily: "'JetBrains Mono','Consolas',monospace",
-                      color: totalsFiltered.perdiMin > 0 ? "#d97706" : "var(--text-secondary)",
+                      color: totalsFiltered.perdiMin > 0 ? "#d97706" : "var(--text-muted)",
                     }}
                   >
-                    {formatMinutesToHHMMSS(totalsFiltered.perdiMin)}
+                    {fmtCleanHM(totalsFiltered.perdiMin)}
                   </td>
                   <td
                     style={{
                       textAlign: "right",
                       fontFamily: "'JetBrains Mono','Consolas',monospace",
-                      color: totalsFiltered.saldoMin < 0 ? "#e11d48" : "#16a34a",
+                      color: totalsFiltered.saldoMin < 0 ? "#dc2626" : "#15803d",
                     }}
                   >
-                    {totalsFiltered.saldoMin > 0 ? "+" : ""}
-                    {formatMinutesToHHMMSS(totalsFiltered.saldoMin)}
+                    {fmtCleanHM(totalsFiltered.saldoMin, true)}
                   </td>
-                  <td
-                    style={{
-                      textAlign: "right",
-                      fontFamily: "'JetBrains Mono','Consolas',monospace",
-                    }}
-                  >
-                    {formatMinutesToHHMMSS(totalsFiltered.restMin)}
-                  </td>
-                  <td>
+                  <td style={{ textAlign: "right", paddingRight: 14 }}>
                     <span
                       className={`badge ${
                         totalsFiltered.mediaAder < 0.95 ? "badge-danger" : "badge-success"
                       }`}
                       style={{
                         fontFamily: "'JetBrains Mono','Consolas',monospace",
-                        fontSize: 12,
+                        fontSize: 11.5,
                       }}
                     >
                       {formatPct(totalsFiltered.mediaAder)}
                     </span>
                   </td>
-                  <td
-                    style={{
-                      textAlign: "center",
-                      fontFamily: "'JetBrains Mono','Consolas',monospace",
-                    }}
-                  >
-                    {formatPct(totalsFiltered.mediaTaxa)}
-                  </td>
-                  <td />
                 </tr>
               </tfoot>
             )}
-          </table>
-        </div>
-      ) : (
-        /* VISÃO 2: MATRIZ DIÁRIA 21 A 20 DAS PERDAS LANÇADAS PELO CCO */
-        <div className="table-responsive">
-          <table className="data-table" style={{ fontSize: 11 }}>
-            <thead>
-              <tr>
-                <th
-                  style={{
-                    position: "sticky",
-                    left: 0,
-                    zIndex: 5,
-                    background: "hsl(var(--muted))",
-                    minWidth: 245,
-                  }}
-                >
-                  Linha de Atendimento (QQP)
-                </th>
-                <th style={{ textAlign: "center" }}>Turno</th>
-                {(data?.cycle.dates || []).map((dt) => (
-                  <th
-                    key={dt}
-                    style={{
-                      textAlign: "center",
-                      fontFamily: "'JetBrains Mono','Consolas',monospace",
-                      minWidth: 46,
-                    }}
-                  >
-                    {formatShortDayMonth(dt)}
-                  </th>
-                ))}
-                <th style={{ textAlign: "right" }}>Já Perdi</th>
-                <th style={{ textAlign: "right" }}>Posso Perder</th>
-                <th style={{ textAlign: "right" }}>DF CCO %</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRows.map((r) => {
-                const below95 = r.aderenciaCcoRatio < 0.95;
-                return (
-                  <tr key={r.tipoQqp}>
-                    <td
-                      style={{
-                        position: "sticky",
-                        left: 0,
-                        zIndex: 4,
-                        background: "var(--bg-card)",
-                        fontWeight: 700,
-                        whiteSpace: "nowrap",
-                        borderRight: "1px solid var(--border-color)",
-                      }}
-                    >
-                      {r.ordem}. {r.linhaNome}
-                    </td>
-                    <td
-                      style={{
-                        textAlign: "center",
-                        fontFamily: "'JetBrains Mono','Consolas',monospace",
-                      }}
-                    >
-                      {r.regimeDf}
-                    </td>
-                    {(data?.cycle.dates || []).map((dt) => {
-                      const loss = r.perdasPorDiaMin[dt] || 0;
-                      return (
-                        <td
-                          key={dt}
-                          style={{
-                            textAlign: "center",
-                            fontFamily: "'JetBrains Mono','Consolas',monospace",
-                            ...(loss > 0
-                              ? {
-                                  background: "rgba(244, 63, 94, 0.14)",
-                                  color: "#e11d48",
-                                  fontWeight: 800,
-                                }
-                              : { color: "var(--text-muted)", opacity: 0.45 }),
-                          }}
-                        >
-                          {loss > 0 ? formatMinutesToHHMM(loss, false) : "·"}
-                        </td>
-                      );
-                    })}
-                    <td
-                      style={{
-                        textAlign: "right",
-                        fontFamily: "'JetBrains Mono','Consolas',monospace",
-                        fontWeight: 700,
-                        color: r.jaPerdiCcoMin > 0 ? "#d97706" : "var(--text-muted)",
-                        borderLeft: "1px solid var(--border-color)",
-                      }}
-                    >
-                      {formatMinutesToHHMM(r.jaPerdiCcoMin)}
-                    </td>
-                    <td
-                      style={{
-                        textAlign: "right",
-                        fontFamily: "'JetBrains Mono','Consolas',monospace",
-                        color: "#7c3aed",
-                      }}
-                    >
-                      {formatMinutesToHHMM(r.possoPerder5PctMin)}
-                    </td>
-                    <td
-                      style={{
-                        textAlign: "right",
-                        fontFamily: "'JetBrains Mono','Consolas',monospace",
-                        fontWeight: 800,
-                        color: below95 ? "#e11d48" : "#16a34a",
-                      }}
-                    >
-                      {formatPct(r.aderenciaCcoRatio)}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
           </table>
         </div>
       )}

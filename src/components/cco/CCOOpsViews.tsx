@@ -3,6 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { useBusato, formatBrDate, formatNumber } from "@/contexts/BusatoContext";
 import type { RegistroOperacional, CadastrosData } from "@/lib/busato-service";
 import { AderenciaLinhaAtendimentoCard } from "./AderenciaLinhaAtendimentoCard";
+import {
+  exportBoletimAderenciaDiaPdf,
+  exportBoletimAderenciaDiaPng,
+} from "@/lib/aderencia-share-export";
 
 export function DfBadge({ df }: { df: number }) {
   const val = Number(df || 0);
@@ -998,6 +1002,27 @@ export function CorretivasDiaView() {
   const metaOk = resumo.dentroDaMeta;
   const corAderencia = metaOk ? "#16a34a" : "#e11d48";
 
+  const buildBoletimCleanPayload = () => ({
+    dataBr: formatBrDate(resumo.periodo || cdData),
+    aderenciaPct: Number(resumo.aderenciaPct || 100),
+    horasContratadas: String(resumo.totalHorasContratadas || "00:00:00"),
+    horasAtendimento: String(resumo.totalHorasAtendimento || "00:00:00"),
+    horasPerdidas: String(resumo.totalHorasPerdidas || "00:00:00"),
+    totalEquipamentos: Number(resumo.totalEquipamentos || 0),
+    totalOcorrencias: listaFiltrada.length,
+    ocorrencias: listaFiltrada.map((c: any) => ({
+      placa: c.placaReserva || c.placa || "-",
+      equipamento: c.tipoEquipamento || "-",
+      local: c.localTipo === "BASE" ? "BASE" : "ÁREA",
+      horario: `${String(c.inicio || "").slice(0, 5)}–${
+        c.emAberto ? "Aberto" : String(c.liberacao || "").slice(0, 5)
+      }`,
+      perda: String(c.horasPerdidas || "00:00").slice(0, 5),
+      motivo: c.servico || c.tipoManutencao || "Corretiva",
+    })),
+    fileBaseName: `Boletim_Aderencia_CCO_${cdData}`,
+  });
+
   return (
     <div>
       <div className="panel-card" style={{ marginBottom: 18 }}>
@@ -1065,10 +1090,23 @@ export function CorretivasDiaView() {
               + Nova Corretiva Hoje
             </button>
             <button className="btn btn-emerald" onClick={exportCorretivasDiaCsv}>
-              📥 Baixar Relatório (Excel/CSV)
+              📥 Excel/CSV
             </button>
-            <button className="btn btn-outline" onClick={() => window.print()}>
-              🖨️ Imprimir Boletim
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => exportBoletimAderenciaDiaPdf(buildBoletimCleanPayload())}
+              title="Baixar Boletim de Aderência limpo em PDF"
+            >
+              📄 PDF Clean
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => exportBoletimAderenciaDiaPng(buildBoletimCleanPayload())}
+              title="Baixar Boletim de Aderência limpo em PNG (WhatsApp / E-mail)"
+            >
+              🖼️ PNG Clean
             </button>
           </div>
         </div>
