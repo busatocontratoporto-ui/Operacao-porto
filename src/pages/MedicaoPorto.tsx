@@ -3,20 +3,31 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FileSpreadsheet,
+  FileText,
   Calculator,
   ArrowLeftRight,
   Gauge,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Upload,
   Download,
   CalendarRange,
   Loader2,
   CheckCircle2,
+  ShieldCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Select,
   SelectContent,
@@ -40,13 +51,17 @@ import {
   computeValeComparison,
   computeMemoriaCalculo,
   parseMedicaoExcelBuffer,
-  exportMedicaoCycleToExcel,
   type MedicaoPortoCyclePayload,
   type BdLancamentoInput,
   type DfCycleParams,
   type QqpCycleOverride,
   type MemoriaItemComplementar,
 } from '@/lib/medicao-porto-service';
+import {
+  exportMedicaoPortoExcelExecutive,
+  exportMedicaoPortoPdfExecutive,
+  type MedicaoExportMode,
+} from '@/lib/medicao-porto-reports';
 import { LancamentosTab } from '@/components/medicao-porto/LancamentosTab';
 import { DfTab } from '@/components/medicao-porto/DfTab';
 import { BdValeTab } from '@/components/medicao-porto/BdValeTab';
@@ -532,6 +547,56 @@ export default function MedicaoPorto() {
   };
 
   const canWrite = canCreate('medicao_porto') || canEdit('medicao_porto');
+  const [exportingReport, setExportingReport] = useState(false);
+
+  const handleExportExcelReport = (mode: MedicaoExportMode) => {
+    try {
+      exportMedicaoPortoExcelExecutive(
+        cycle,
+        computedLancamentos,
+        dfResult,
+        valeResult,
+        payload?.bdVale || [],
+        memoria,
+        mode
+      );
+      toast.success(
+        mode === 'COMPLETO'
+          ? `Pasta Executiva de Fechamento (${cycle.monthLabel}) gerada com sucesso!`
+          : `Planilha Operacional Habitual (${cycle.monthLabel}) gerada sem valores R$!`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao gerar planilha de fechamento.');
+    }
+  };
+
+  const handleExportPdfReport = async (mode: MedicaoExportMode) => {
+    setExportingReport(true);
+    const toastId = toast.loading(
+      mode === 'COMPLETO'
+        ? 'Gerando Relatório Executivo em PDF (A4 Paisagem)...'
+        : 'Gerando Boletim Operacional Habitual em PDF...'
+    );
+    try {
+      await exportMedicaoPortoPdfExecutive(
+        cycle,
+        computedLancamentos,
+        dfResult,
+        memoria,
+        mode
+      );
+      toast.success(
+        mode === 'COMPLETO'
+          ? `Relatório Executivo PDF (${cycle.monthLabel}) baixado com sucesso!`
+          : `Boletim Operacional PDF (${cycle.monthLabel}) baixado com sucesso!`,
+        { id: toastId }
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao gerar PDF de fechamento.', { id: toastId });
+    } finally {
+      setExportingReport(false);
+    }
+  };
 
   return (
     <div className="flex flex-col min-h-screen bg-background -m-4 md:-m-6">
@@ -631,23 +696,99 @@ export default function MedicaoPorto() {
               </Button>
             )}
 
-            <Button
-              size="sm"
-              className="h-9 text-xs gap-1.5"
-              onClick={() =>
-                exportMedicaoCycleToExcel(
-                  cycle,
-                  computedLancamentos,
-                  dfResult,
-                  valeResult,
-                  payload?.bdVale || [],
-                  memoria
-                )
-              }
-            >
-              <Download className="w-3.5 h-3.5" />
-              Exportar Fechamento
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="sm"
+                  disabled={exportingReport}
+                  className="h-9 text-xs gap-1.5 shadow-sm"
+                >
+                  {exportingReport ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  Exportar Fechamento
+                  <ChevronDown className="w-3.5 h-3.5 opacity-80" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-72 p-1.5">
+                <DropdownMenuLabel className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground px-2 py-1.5">
+                  Fechamento Executivo (Com Valores R$)
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  className="cursor-pointer gap-2.5 py-2"
+                  onClick={() => handleExportExcelReport('COMPLETO')}
+                >
+                  <div className="w-7 h-7 rounded-md bg-emerald-500/10 text-emerald-700 flex items-center justify-center shrink-0">
+                    <FileSpreadsheet className="w-4 h-4" />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-xs font-semibold text-foreground">
+                      Pasta Executiva Multi-Abas (.xlsx)
+                    </span>
+                    <span className="text-[10px] text-muted-foreground leading-tight">
+                      Resumo Executivo, Memorial R$, DF, BD e Vale
+                    </span>
+                  </div>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="cursor-pointer gap-2.5 py-2"
+                  onClick={() => handleExportPdfReport('COMPLETO')}
+                >
+                  <div className="w-7 h-7 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                    <FileText className="w-4 h-4" />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-xs font-semibold text-foreground">
+                      Relatório Executivo de Fechamento (.pdf)
+                    </span>
+                    <span className="text-[10px] text-muted-foreground leading-tight">
+                      A4 Paisagem com Placar R$, Grupos e 34 Linhas
+                    </span>
+                  </div>
+                </DropdownMenuItem>
+
+                <DropdownMenuSeparator className="my-1" />
+
+                <DropdownMenuLabel className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground px-2 py-1.5 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+                  Boletim Operacional Habitual (Sem R$)
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  className="cursor-pointer gap-2.5 py-2"
+                  onClick={() => handleExportExcelReport('OPERACIONAL')}
+                >
+                  <div className="w-7 h-7 rounded-md bg-teal-500/10 text-teal-700 flex items-center justify-center shrink-0">
+                    <FileSpreadsheet className="w-4 h-4" />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-xs font-semibold text-foreground">
+                      Planilha Habitual Operacional (.xlsx)
+                    </span>
+                    <span className="text-[10px] text-muted-foreground leading-tight">
+                      Aderência, Horas, Horímetro e BD (oculta preços)
+                    </span>
+                  </div>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="cursor-pointer gap-2.5 py-2"
+                  onClick={() => handleExportPdfReport('OPERACIONAL')}
+                >
+                  <div className="w-7 h-7 rounded-md bg-sky-500/10 text-sky-700 flex items-center justify-center shrink-0">
+                    <FileText className="w-4 h-4" />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-xs font-semibold text-foreground">
+                      Boletim Operacional em PDF (.pdf)
+                    </span>
+                    <span className="text-[10px] text-muted-foreground leading-tight">
+                      Pronto p/ compartilhar c/ operação e fiscalização
+                    </span>
+                  </div>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
