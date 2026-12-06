@@ -289,15 +289,41 @@ export default function MedicaoPorto() {
   );
 
   // Handlers de Lançamentos (BD)
-  const handleUpsertLancamento = (row: BdLancamentoInput) => {
+  const handleUpsertLancamento = (
+    row: BdLancamentoInput,
+    opts?: { silent?: boolean; append?: boolean }
+  ) => {
     persistUpdate((prev) => {
       const idx = prev.lancamentos.findIndex((x) => x.id === row.id);
       const nextList = [...prev.lancamentos];
       if (idx >= 0) nextList[idx] = row;
+      else if (opts?.append) nextList.push(row);
       else nextList.unshift(row);
       return { ...prev, lancamentos: nextList };
     });
-    toast.success('Lançamento salvo na aba BD.');
+    if (!opts?.silent) {
+      toast.success('Lançamento salvo na aba BD.');
+    }
+  };
+
+  const handleBulkUpsertLancamentos = (rows: BdLancamentoInput[]) => {
+    if (rows.length === 0) return;
+    persistUpdate((prev) => {
+      const nextList = [...prev.lancamentos];
+      const indexMap = new Map<string, number>();
+      nextList.forEach((item, idx) => indexMap.set(item.id, idx));
+
+      for (const r of rows) {
+        const existingIdx = indexMap.get(r.id);
+        if (existingIdx !== undefined) {
+          nextList[existingIdx] = r;
+        } else {
+          indexMap.set(r.id, nextList.length);
+          nextList.push(r);
+        }
+      }
+      return { ...prev, lancamentos: nextList };
+    });
   };
 
   const handleGenerateDayBatch = (dateIso: string) => {
@@ -854,6 +880,7 @@ export default function MedicaoPorto() {
                   canEdit={canWrite}
                   canDelete={canDelete('medicao_porto') || canWrite}
                   onUpsertLancamento={handleUpsertLancamento}
+                  onBulkUpsertLancamentos={handleBulkUpsertLancamentos}
                   onGenerateDayBatch={handleGenerateDayBatch}
                   onDeleteLancamento={handleDeleteLancamento}
                   onClearLancamentos={handleClearLancamentos}

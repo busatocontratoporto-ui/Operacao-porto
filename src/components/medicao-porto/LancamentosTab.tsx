@@ -10,6 +10,8 @@ import {
   Clock,
   Gauge,
   CheckCircle2,
+  Table2,
+  List,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -44,6 +46,7 @@ import {
   formatMinutesToHHMM,
   formatPct,
 } from '@/lib/medicao-porto-service';
+import { BdSpreadsheetGrid } from '@/components/medicao-porto/BdSpreadsheetGrid';
 
 interface LancamentosTabProps {
   cycle: MedicaoCycle;
@@ -55,7 +58,11 @@ interface LancamentosTabProps {
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
-  onUpsertLancamento: (row: BdLancamentoInput) => void;
+  onUpsertLancamento: (
+    row: BdLancamentoInput,
+    opts?: { silent?: boolean; append?: boolean }
+  ) => void;
+  onBulkUpsertLancamentos: (rows: BdLancamentoInput[]) => void;
   onGenerateDayBatch: (dateIso: string) => void;
   onDeleteLancamento: (id: string) => void;
   onClearLancamentos: () => void;
@@ -99,6 +106,7 @@ export function LancamentosTab({
   canEdit,
   canDelete,
   onUpsertLancamento,
+  onBulkUpsertLancamentos,
   onGenerateDayBatch,
   onDeleteLancamento,
   onClearLancamentos,
@@ -106,6 +114,7 @@ export function LancamentosTab({
 }: LancamentosTabProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const [viewMode, setViewMode] = useState<'EXCEL' | 'LIST'>('EXCEL');
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState<string>('ALL');
   const [frenteFilter, setFrenteFilter] = useState<'ALL' | 'MFE' | 'TPM'>('ALL');
@@ -404,11 +413,46 @@ export function LancamentosTab({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {/* Alternador Planilha Excel vs Lista */}
+              <div className="inline-flex items-center rounded-lg border border-border bg-muted/50 p-0.5 h-9">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('EXCEL')}
+                  className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-all ${
+                    viewMode === 'EXCEL'
+                      ? 'bg-[#107c41] text-white shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                  title="Visualização e lançamento direto em células e colunas (estilo Excel)"
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  Planilha Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('LIST')}
+                  className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-all ${
+                    viewMode === 'LIST'
+                      ? 'bg-background text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                  title="Visualização em lista tradicional com formulário pop-up"
+                >
+                  <List className="w-3.5 h-3.5" />
+                  Lista
+                </button>
+              </div>
+
               {canCreate && (
                 <>
-                  <Button size="sm" className="h-9 text-xs gap-1.5" onClick={openNewModal}>
+                  <Button
+                    size="sm"
+                    variant={viewMode === 'EXCEL' ? 'outline' : 'default'}
+                    className="h-9 text-xs gap-1.5"
+                    onClick={openNewModal}
+                  >
                     <Plus className="w-3.5 h-3.5" />
-                    Novo Atendimento
+                    {viewMode === 'EXCEL' ? 'Formulário' : 'Novo Atendimento'}
                   </Button>
                   <Button
                     size="sm"
@@ -449,8 +493,27 @@ export function LancamentosTab({
         </CardContent>
       </Card>
 
-      {/* Tabela BD */}
-      <Card>
+      {/* Visualização em Planilha Estilo Excel (Padrão) ou Lista Tradicional */}
+      {viewMode === 'EXCEL' ? (
+        <BdSpreadsheetGrid
+          cycle={cycle}
+          catalog={catalog}
+          allLancamentos={lancamentos}
+          filteredLancamentos={filtered}
+          colaboradores={colaboradores}
+          allPlates={allPlates}
+          plateOperatorMap={plateOperatorMap}
+          defaultDateIso={dateFilter !== 'ALL' ? dateFilter : cycle.startIso}
+          defaultQqp={qqpFilter !== 'ALL' ? qqpFilter : catalog[0]?.tipoQqp || ''}
+          canCreate={canCreate}
+          canEdit={canEdit}
+          canDelete={canDelete}
+          onUpsertSingle={onUpsertLancamento}
+          onBulkUpsert={onBulkUpsertLancamentos}
+          onDeleteRow={onDeleteLancamento}
+        />
+      ) : (
+        <Card>
         <CardHeader className="pb-2 flex flex-row items-center justify-between flex-wrap gap-2">
           <div>
             <CardTitle className="text-sm font-bold">
@@ -617,6 +680,7 @@ export function LancamentosTab({
           </table>
         </CardContent>
       </Card>
+      )}
 
       {/* Modal Lançamento Individual BD */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
