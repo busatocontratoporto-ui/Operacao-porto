@@ -461,15 +461,30 @@ export function ProgramacaoPortoView() {
       // YYYY-MM-DD
       const mIso = s.match(/(20\d{2})-(\d{2})-(\d{2})/);
       if (mIso) return `${mIso[1]}-${mIso[2]}-${mIso[3]}`;
-      // MM/DD/YY or DD/MM/YYYY
+      // MM/DD/YY (SheetJS raw:false) or DD/MM/YYYY (padrão brasileiro c/ ano de 4 dígitos)
       const mSlash = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
       if (mSlash) {
         const p1 = Number(mSlash[1]);
         const p2 = Number(mSlash[2]);
+        const isFourDigitYear = mSlash[3].length === 4;
         const y = mSlash[3].length === 2 ? `20${mSlash[3]}` : mSlash[3];
-        // SheetJS raw:false formats US M/D/YY when p1 <= 12 and p2 > 12
-        const mm = p1 <= 12 && p2 > 12 ? p1 : p1 > 12 ? p2 : p1;
-        const dd = p1 <= 12 && p2 > 12 ? p2 : p1 > 12 ? p1 : p2;
+        let mm: number;
+        let dd: number;
+        if (p1 > 12) {
+          dd = p1;
+          mm = p2;
+        } else if (p2 > 12) {
+          mm = p1;
+          dd = p2;
+        } else if (isFourDigitYear) {
+          // Texto brasileiro DD/MM/YYYY (ex: 06/12/2026 => dia 06, mês 12)
+          dd = p1;
+          mm = p2;
+        } else {
+          // SheetJS raw:false US M/D/YY (ex: 12/6/26 => mês 12, dia 06)
+          mm = p1;
+          dd = p2;
+        }
         return `${y}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
       }
       return null;
@@ -481,6 +496,7 @@ export function ProgramacaoPortoView() {
     for (const sheetName of wb.SheetNames) {
       const ws = wb.Sheets[sheetName];
       const rows: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+      const rowsRaw: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true });
       if (!rows || rows.length === 0) continue;
 
       // Procurar cabeçalho de "Demandas Programadas" (OS | Dono | Tipo Equipamento | Descrição Atividade | Local | Sublocal | Responsável | Telefone | Data Programação | Hora Início | Hora Fim | TAG | Centro de Custo)
@@ -536,7 +552,11 @@ export function ProgramacaoPortoView() {
           const tipoBruto = String(r[idxTipo !== -1 ? idxTipo : 2] || "").trim();
           if (!os && !tipoBruto) continue;
 
-          const dataIso = parseFlexDate(r[idxData !== -1 ? idxData : 8]);
+          const colDataIdx = idxData !== -1 ? idxData : 8;
+          const rawCellVal = rowsRaw[rIdx]?.[colDataIdx];
+          const dataIso =
+            (typeof rawCellVal === "number" ? parseFlexDate(rawCellVal) : null) ||
+            parseFlexDate(r[colDataIdx]);
           if (!dataIso) continue;
 
           const horaIniRaw = String(r[idxHoraIni !== -1 ? idxHoraIni : 9] || "07:00").trim();

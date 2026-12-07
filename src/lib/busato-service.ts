@@ -428,6 +428,11 @@ export function recalculateRecordMetrics(rec: any): RegistroOperacional {
 // ── Client-side Fallback Store (for static deploy on Vercel/Cloudflare + Supabase sync) ──
 let memoryRegistros: RegistroOperacional[] | null = null;
 let memoryCadastros: CadastrosData | null = null;
+let ccoBulkSyncInFlight = false;
+
+export function isCcoBulkSyncInFlight(): boolean {
+  return ccoBulkSyncInFlight;
+}
 
 const LS_REG_DIFF_KEY = "busato_registros_overrides_v1";
 const LS_CAD_KEY = "busato_cadastros_v1";
@@ -650,7 +655,10 @@ async function ensureMemoryStore(): Promise<{
   return { registros: memoryRegistros!, cadastros: memoryCadastros! };
 }
 
-function saveOverrideRegistro(updated: RegistroOperacional | RegistroOperacional[], deletedId?: number) {
+async function saveOverrideRegistro(
+  updated: RegistroOperacional | RegistroOperacional[],
+  deletedId?: number
+): Promise<void> {
   try {
     const savedStr = localStorage.getItem(LS_REG_DIFF_KEY);
     const state = savedStr ? JSON.parse(savedStr) : { upserted: [], deletedIds: [] };
@@ -683,11 +691,11 @@ function saveOverrideRegistro(updated: RegistroOperacional | RegistroOperacional
     );
   } catch {}
 
-  // Sincronização em nuvem (Supabase) em lotes de 100 registros
+  // Sincronização em nuvem (Supabase) em lotes de 100 registros (aguardando conclusão)
   try {
     const db = supabase as any;
     if (deletedId !== undefined) {
-      db.from("busato_registros").delete().eq("id", deletedId).then(() => {});
+      await db.from("busato_registros").delete().eq("id", deletedId);
     } else {
       const items = Array.isArray(updated) ? updated : [updated];
       for (let i = 0; i < items.length; i += 100) {
@@ -697,7 +705,7 @@ function saveOverrideRegistro(updated: RegistroOperacional | RegistroOperacional
           payload: r,
           updated_at: new Date().toISOString(),
         }));
-        db.from("busato_registros").upsert(chunk).then(() => {});
+        await db.from("busato_registros").upsert(chunk);
       }
     }
   } catch {}
@@ -2732,9 +2740,25 @@ export async function apiClonarDia(dataOrigem: string, dataDestino: string) {
   if (sourceRows.length === 0) {
     throw new Error(`Nenhum registro encontrado na data de origem (${dataOrigem}).`);
   }
+  const existingDestKeys = new Set(
+    registros
+      .filter((r) => r.data === dataDestino)
+      .map(
+        (r) =>
+          `${(r.equipamentoNome || r.placaPrincipal || "").trim().toUpperCase()}__${
+            r.horarioProgramadoApresentacao || "07:00"
+          }`
+      )
+  );
   let maxId = registros.reduce((m, r) => Math.max(m, r.id || 0), 0);
   const created: RegistroOperacional[] = [];
   for (const src of sourceRows) {
+    const destKey = `${(src.equipamentoNome || src.placaPrincipal || "").trim().toUpperCase()}__${
+      src.horarioProgramadoApresentacao || "07:00"
+    }`;
+    if (existingDestKeys.has(destKey)) continue;
+    existingDestKeys.add(destKey);
+
     const cloned = recalculateRecordMetrics({
       ...src,
       id: ++maxId,
@@ -2742,7 +2766,7 @@ export async function apiClonarDia(dataOrigem: string, dataDestino: string) {
       statusCodigo: "AGUARDANDO_APRESENTACAO",
       statusApresentacao: "AGUARDANDO",
       horarioProgramadoApresentacao: src.horarioProgramadoApresentacao || "07:00",
-      horarioApresentacao: "07:00",
+      horarioApresentacao: src.horarioProgramadoApresentacao || "07:00",
       atrasoMinutos: 0,
       motivoAtrasoApresentacao: "",
       justificativaApresentacao: "",
@@ -2758,7 +2782,14 @@ export async function apiClonarDia(dataOrigem: string, dataDestino: string) {
     registros.push(cloned);
     created.push(cloned);
   }
-  saveOverrideRegistro(created);
+  if (created.length > 0) {
+    ccoBulkSyncInFlight = true;
+    try {
+      await saveOverrideRegistro(created);
+    } finally {
+      ccoBulkSyncInFlight = false;
+    }
+  }
   return { ok: true, clonados: created.length, dataOrigem, dataDestino };
 }
 
@@ -3311,10 +3342,10 @@ export async function ensureProgramacaoStore(): Promise<ProgramacaoItem[]> {
   return memoryProgramacoes!;
 }
 
-function saveOverrideProgramacao(
+async function saveOverrideProgramacao(
   updated: ProgramacaoItem | ProgramacaoItem[],
   deletedId?: number
-) {
+): Promise<void> {
   try {
     const savedStr = localStorage.getItem(LS_PROG_DIFF_KEY);
     const state = savedStr ? JSON.parse(savedStr) : { upserted: [], deletedIds: [] };
@@ -3347,11 +3378,11 @@ function saveOverrideProgramacao(
     );
   } catch {}
 
-  // Sincronização em nuvem (Supabase)
+  // Sincronização em nuvem (Supabase) aguardando todos os lotes
   try {
     const db = supabase as any;
     if (deletedId !== undefined) {
-      db.from("busato_programacao").delete().eq("id", deletedId).then(() => {});
+      await db.from("busato_programacao").delete().eq("id", deletedId);
     } else {
       const items = Array.isArray(updated) ? updated : [updated];
       for (let i = 0; i < items.length; i += 100) {
@@ -3361,7 +3392,7 @@ function saveOverrideProgramacao(
           payload: p,
           updated_at: new Date().toISOString(),
         }));
-        db.from("busato_programacao").upsert(chunk).then(() => {});
+        await db.from("busato_programacao").upsert(chunk);
       }
     }
   } catch {}
@@ -3452,170 +3483,176 @@ export async function apiDeleteProgramacaoItem(id: number): Promise<void> {
 }
 
 export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoItem>[]): Promise<number> {
-  const list = await ensureProgramacaoStore();
-  let maxId = list.reduce((m, p) => Math.max(m, p.id || 0), 0);
-  const created: ProgramacaoItem[] = [];
+  ccoBulkSyncInFlight = true;
+  try {
+    const list = await ensureProgramacaoStore();
+    const { registros, cadastros } = await ensureMemoryStore();
 
-  // Replace existing items on the same dates being imported (preserves all other dates/weeks)
-  const importedDates = new Set(items.map((i) => i.data).filter(Boolean));
-  const importedDatesArr = Array.from(importedDates) as string[];
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (importedDates.has(list[i].data)) {
-      list.splice(i, 1);
+    let maxId = list.reduce((m, p) => Math.max(m, p.id || 0), 0);
+    const created: ProgramacaoItem[] = [];
+
+    // Replace existing items on the same dates being imported (preserves all other dates/weeks)
+    const importedDates = new Set(items.map((i) => i.data).filter(Boolean));
+    const importedDatesArr = Array.from(importedDates) as string[];
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (importedDates.has(list[i].data)) {
+        list.splice(i, 1);
+      }
     }
-  }
-  if (importedDatesArr.length > 0) {
-    try {
-      const db = supabase as any;
-      await Promise.all([
-        db.from("busato_programacao").delete().in("data", importedDatesArr),
-        db.from("busato_registros").delete().in("data", importedDatesArr),
-      ]);
-    } catch {}
-  }
-
-  for (const payload of items) {
-    const novo: ProgramacaoItem = {
-      id: ++maxId,
-      sheetName: payload.sheetName || `PROGRAMAÇÃO ${payload.data}`,
-      data: payload.data || "2026-11-18",
-      diaSemana: payload.diaSemana || "DIA",
-      letra: payload.letra || "A",
-      secao: payload.secao || "HABITUAL_MFE",
-      periodoTurno: payload.periodoTurno || "DIA",
-      setor: payload.setor || "MFE",
-      tipoEquipamentoBruto: payload.tipoEquipamentoBruto || "EQUIPAMENTO",
-      tipoEquipamento: payload.tipoEquipamento || "Outro",
-      placa: String(payload.placa || "A DEFINIR").toUpperCase(),
-      placaReserva: payload.placaReserva ? String(payload.placaReserva).toUpperCase() : null,
-      placaBruta: String(payload.placaBruta || payload.placa || ""),
-      regime: payload.regime || "12 HORAS",
-      regimeHoras: Number(payload.regimeHoras) || 12,
-      horarioVale: payload.horarioVale || "07 X 17:30",
-      horarioInicio: payload.horarioInicio || "07:00",
-      horarioFim: payload.horarioFim || "17:30",
-      centroCusto: payload.centroCusto || "",
-      local: payload.local || "PORTO",
-      sublocal: payload.sublocal || "",
-      local1: payload.local1 || payload.local || "",
-      local2: payload.local2 || "",
-      tagProgramacao: payload.tagProgramacao || "",
-      descricaoAtividade: payload.descricaoAtividade || "",
-      responsavelVale: payload.responsavelVale || "",
-      telefoneVale: payload.telefoneVale || "",
-      dono: payload.dono || "BUSATO",
-      operador: String(payload.operador || "A DEFINIR").toUpperCase(),
-      os: payload.os || "",
-      os1: payload.os1 || payload.os || "",
-      os2: payload.os2 || "",
-    };
-    list.push(novo);
-    created.push(novo);
-  }
-  saveOverrideProgramacao(created);
-
-  // Automaticamente alimenta a operação do CCO (registros e cadastros) com os dados importados!
-  const { registros, cadastros } = await ensureMemoryStore();
-  for (let i = registros.length - 1; i >= 0; i--) {
-    if (importedDates.has(registros[i].data)) {
-      registros.splice(i, 1);
+    if (importedDatesArr.length > 0) {
+      try {
+        const db = supabase as any;
+        await Promise.all([
+          db.from("busato_programacao").delete().in("data", importedDatesArr),
+          db.from("busato_registros").delete().in("data", importedDatesArr),
+        ]);
+      } catch {}
     }
-  }
-  let maxRegId = registros.reduce((m, r) => Math.max(m, r.id || 0), 0);
-  const novosRegistros: RegistroOperacional[] = [];
 
-  const opSet = new Set<string>((cadastros.operadores || []).map((o: any) => o.nome));
-  const eqSet = new Set<string>((cadastros.equipamentos || []).map((e: any) => e.placa));
-  const locSet = new Set<string>((cadastros.locais || []).map((l: any) => l.nome));
-  let maxOpId = (cadastros.operadores || []).reduce((m: number, x: any) => Math.max(m, x.id || 0), 0);
-  let maxEqId = (cadastros.equipamentos || []).reduce((m: number, x: any) => Math.max(m, x.id || 0), 0);
-  let maxLocId = (cadastros.locais || []).reduce((m: number, x: any) => Math.max(m, x.id || 0), 0);
-
-  for (const p of created) {
-    const cleanEquipName = (p.tagProgramacao || p.tipoEquipamentoBruto)
-      .replace(/^BUSATO_/i, "")
-      .replace(/\s*-\s*TERCEIROS/i, "")
-      .trim();
-
-    const novoReg = recalculateRecordMetrics({
-      id: ++maxRegId,
-      data: p.data,
-      setor: p.setor,
-      tipoEquipamento: p.tipoEquipamento,
-      subcategoria:
-        p.secao === "EVENTUAL"
-          ? "Contingência / Eventual"
-          : p.periodoTurno === "NOITE"
-          ? "Turno Noite"
-          : "Habitual",
-      equipamentoNome: cleanEquipName,
-      equipamentoBruto: p.tipoEquipamentoBruto,
-      regimeHoras: p.regimeHoras,
-      ordemServico: p.os,
-      responsavel: p.responsavelVale
-        ? `${p.responsavelVale} (Letra ${p.letra})`
-        : `Letra ${p.letra} (${p.periodoTurno})`,
-      frenteServico: p.sublocal ? `${p.local} - ${p.sublocal}` : p.local || "Operação Portuária Geral",
-      atividade: p.descricaoAtividade || p.tagProgramacao || p.tipoEquipamentoBruto,
-      operador: p.operador,
-      placaPrincipal: p.placa,
-      placaReserva: p.placaReserva,
-      statusCodigo: "OPERANDO",
-      statusApresentacao: "NO_HORARIO",
-      horarioProgramadoApresentacao: p.horarioInicio,
-      horarioApresentacao: p.horarioInicio,
-      corretivas: [],
-      almoco: null,
-      desvios: [],
-      horasProgramadas: 10.5,
-      origem: "PORTO11_PROGRAMACAO",
-      letra: p.letra,
-      area: p.setor === "TPM" ? "TPM" : "MINÉRIO",
-    });
-    registros.push(novoReg);
-    novosRegistros.push(novoReg);
-
-    // Auto-popular Cadastros (Operadores, Equipamentos e Locais) a partir da planilha
-    if (p.operador && p.operador !== "A DEFINIR" && !p.operador.includes("EXTRA") && !opSet.has(p.operador)) {
-      opSet.add(p.operador);
-      cadastros.operadores.push({
-        id: ++maxOpId,
-        nome: p.operador,
-        funcao: "Operador / Motorista",
-        turnoHabitual: p.letra,
-        matricula: "",
-        status: "ATIVO",
-      });
+    for (const payload of items) {
+      const novo: ProgramacaoItem = {
+        id: ++maxId,
+        sheetName: payload.sheetName || `PROGRAMAÇÃO ${payload.data}`,
+        data: payload.data || "2026-11-18",
+        diaSemana: payload.diaSemana || "DIA",
+        letra: payload.letra || "A",
+        secao: payload.secao || "HABITUAL_MFE",
+        periodoTurno: payload.periodoTurno || "DIA",
+        setor: payload.setor || "MFE",
+        tipoEquipamentoBruto: payload.tipoEquipamentoBruto || "EQUIPAMENTO",
+        tipoEquipamento: payload.tipoEquipamento || "Outro",
+        placa: String(payload.placa || "A DEFINIR").toUpperCase(),
+        placaReserva: payload.placaReserva ? String(payload.placaReserva).toUpperCase() : null,
+        placaBruta: String(payload.placaBruta || payload.placa || ""),
+        regime: payload.regime || "12 HORAS",
+        regimeHoras: Number(payload.regimeHoras) || 12,
+        horarioVale: payload.horarioVale || "07 X 17:30",
+        horarioInicio: payload.horarioInicio || "07:00",
+        horarioFim: payload.horarioFim || "17:30",
+        centroCusto: payload.centroCusto || "",
+        local: payload.local || "PORTO",
+        sublocal: payload.sublocal || "",
+        local1: payload.local1 || payload.local || "",
+        local2: payload.local2 || "",
+        tagProgramacao: payload.tagProgramacao || "",
+        descricaoAtividade: payload.descricaoAtividade || "",
+        responsavelVale: payload.responsavelVale || "",
+        telefoneVale: payload.telefoneVale || "",
+        dono: payload.dono || "BUSATO",
+        operador: String(payload.operador || "A DEFINIR").toUpperCase(),
+        os: payload.os || "",
+        os1: payload.os1 || payload.os || "",
+        os2: payload.os2 || "",
+      };
+      list.push(novo);
+      created.push(novo);
     }
-    if (p.placa && p.placa !== "A DEFINIR" && !eqSet.has(p.placa)) {
-      eqSet.add(p.placa);
-      cadastros.equipamentos.push({
-        id: ++maxEqId,
-        placa: p.placa,
+    await saveOverrideProgramacao(created);
+
+    // Automaticamente alimenta a operação do CCO (registros e cadastros) com os dados importados!
+    for (let i = registros.length - 1; i >= 0; i--) {
+      if (importedDates.has(registros[i].data)) {
+        registros.splice(i, 1);
+      }
+    }
+    let maxRegId = registros.reduce((m, r) => Math.max(m, r.id || 0), 0);
+    const novosRegistros: RegistroOperacional[] = [];
+
+    const opSet = new Set<string>((cadastros.operadores || []).map((o: any) => o.nome));
+    const eqSet = new Set<string>((cadastros.equipamentos || []).map((e: any) => e.placa));
+    const locSet = new Set<string>((cadastros.locais || []).map((l: any) => l.nome));
+    let maxOpId = (cadastros.operadores || []).reduce((m: number, x: any) => Math.max(m, x.id || 0), 0);
+    let maxEqId = (cadastros.equipamentos || []).reduce((m: number, x: any) => Math.max(m, x.id || 0), 0);
+    let maxLocId = (cadastros.locais || []).reduce((m: number, x: any) => Math.max(m, x.id || 0), 0);
+
+    for (const p of created) {
+      const cleanEquipName = (p.tagProgramacao || p.tipoEquipamentoBruto)
+        .replace(/^BUSATO_/i, "")
+        .replace(/\s*-\s*TERCEIROS/i, "")
+        .trim();
+
+      const novoReg = recalculateRecordMetrics({
+        id: ++maxRegId,
+        data: p.data,
+        setor: p.setor,
         tipoEquipamento: p.tipoEquipamento,
+        subcategoria:
+          p.secao === "EVENTUAL"
+            ? "Contingência / Eventual"
+            : p.periodoTurno === "NOITE"
+            ? "Turno Noite"
+            : "Habitual",
         equipamentoNome: cleanEquipName,
-        setor: p.setor,
+        equipamentoBruto: p.tipoEquipamentoBruto,
         regimeHoras: p.regimeHoras,
-        status: "ATIVO",
+        ordemServico: p.os,
+        responsavel: p.responsavelVale
+          ? `${p.responsavelVale} (Letra ${p.letra})`
+          : `Letra ${p.letra} (${p.periodoTurno})`,
+        frenteServico: p.sublocal ? `${p.local} - ${p.sublocal}` : p.local || "Operação Portuária Geral",
+        atividade: p.descricaoAtividade || p.tagProgramacao || p.tipoEquipamentoBruto,
+        operador: p.operador,
+        placaPrincipal: p.placa,
+        placaReserva: p.placaReserva,
+        statusCodigo: "OPERANDO",
+        statusApresentacao: "NO_HORARIO",
+        horarioProgramadoApresentacao: p.horarioInicio,
+        horarioApresentacao: p.horarioInicio,
+        corretivas: [],
+        almoco: null,
+        desvios: [],
+        horasProgramadas: 10.5,
+        origem: "PORTO11_PROGRAMACAO",
+        letra: p.letra,
+        area: p.setor === "TPM" ? "TPM" : "MINÉRIO",
       });
+      registros.push(novoReg);
+      novosRegistros.push(novoReg);
+
+      // Auto-popular Cadastros (Operadores, Equipamentos e Locais) a partir da planilha
+      if (p.operador && p.operador !== "A DEFINIR" && !p.operador.includes("EXTRA") && !opSet.has(p.operador)) {
+        opSet.add(p.operador);
+        cadastros.operadores.push({
+          id: ++maxOpId,
+          nome: p.operador,
+          funcao: "Operador / Motorista",
+          turnoHabitual: p.letra,
+          matricula: "",
+          status: "ATIVO",
+        });
+      }
+      if (p.placa && p.placa !== "A DEFINIR" && !eqSet.has(p.placa)) {
+        eqSet.add(p.placa);
+        cadastros.equipamentos.push({
+          id: ++maxEqId,
+          placa: p.placa,
+          tipoEquipamento: p.tipoEquipamento,
+          equipamentoNome: cleanEquipName,
+          setor: p.setor,
+          regimeHoras: p.regimeHoras,
+          status: "ATIVO",
+        });
+      }
+      if (p.local && !locSet.has(p.local)) {
+        locSet.add(p.local);
+        cadastros.locais.push({
+          id: ++maxLocId,
+          nome: p.local,
+          tipo: "AREA",
+          setor: p.setor,
+          descricao: "Importado da Programação PORTO11",
+          status: "ATIVO",
+        });
+      }
     }
-    if (p.local && !locSet.has(p.local)) {
-      locSet.add(p.local);
-      cadastros.locais.push({
-        id: ++maxLocId,
-        nome: p.local,
-        tipo: "AREA",
-        setor: p.setor,
-        descricao: "Importado da Programação PORTO11",
-        status: "ATIVO",
-      });
-    }
+
+    await saveOverrideRegistro(novosRegistros);
+    saveOverrideCadastros(cadastros);
+
+    return created.length;
+  } finally {
+    ccoBulkSyncInFlight = false;
   }
-
-  saveOverrideRegistro(novosRegistros);
-  saveOverrideCadastros(cadastros);
-
-  return created.length;
 }
 
 export async function apiLimparTodosDadosCCO(): Promise<void> {
@@ -3673,6 +3710,7 @@ export async function apiSincronizarProgramacaoParaOperacao(
   let maxId = registros.reduce((m, r) => Math.max(m, r.id || 0), 0);
 
   const existentesDia = registros.filter((r) => r.data === dataIso);
+  const usedIds = new Set<number>();
   const upserted: RegistroOperacional[] = [];
   let criados = 0;
   let atualizados = 0;
@@ -3683,17 +3721,21 @@ export async function apiSincronizarProgramacaoParaOperacao(
       .replace(/\s*-\s*TERCEIROS/i, "")
       .trim();
 
-    // Tenta achar registro existente do mesmo dia pela OS ou pela Placa + Turno
+    // Tenta achar registro existente do mesmo dia pela OS, TAG/Equipamento+Turno ou Placa+Turno (sem colidir duas linhas no mesmo registro)
     const foundIdx = registros.findIndex(
       (r) =>
         r.data === dataIso &&
+        !usedIds.has(r.id) &&
         ((p.os && r.ordemServico === p.os) ||
+          (r.equipamentoNome === cleanEquipName &&
+            (r.horarioProgramadoApresentacao || "07:00") === p.horarioInicio) ||
           (p.placa !== "A DEFINIR" &&
             r.placaPrincipal === p.placa &&
             (r.horarioProgramadoApresentacao || "07:00") === p.horarioInicio))
     );
 
     if (foundIdx !== -1 && existentesDia.length > 0) {
+      usedIds.add(registros[foundIdx].id);
       const merged = recalculateRecordMetrics({
         ...registros[foundIdx],
         setor: p.setor,
@@ -3763,7 +3805,12 @@ export async function apiSincronizarProgramacaoParaOperacao(
   }
 
   if (upserted.length > 0) {
-    saveOverrideRegistro(upserted);
+    ccoBulkSyncInFlight = true;
+    try {
+      await saveOverrideRegistro(upserted);
+    } finally {
+      ccoBulkSyncInFlight = false;
+    }
   }
 
   return {

@@ -8,6 +8,7 @@ import {
   fetchCorretivasDia,
   fetchCadastros,
   invalidateCcoMemoryCache,
+  isCcoBulkSyncInFlight,
   applyCloudRegistroPatchInMemory,
   apiCreateRegistro,
   apiUpdateRegistro,
@@ -388,6 +389,7 @@ export function BusatoProvider({ children }: { children: React.ReactNode }) {
         "postgres_changes",
         { event: "*", schema: "public", table: "busato_registros" },
         (change: any) => {
+          if (isCcoBulkSyncInFlight()) return;
           const newPayload = change?.new?.payload;
           if (newPayload) {
             const updated = applyCloudRegistroPatchInMemory(newPayload);
