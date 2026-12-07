@@ -3491,7 +3491,7 @@ export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoIt
     let maxId = list.reduce((m, p) => Math.max(m, p.id || 0), 0);
     const created: ProgramacaoItem[] = [];
 
-    // Replace existing items on the same dates being imported (preserves all other dates/weeks)
+    // Substitui apenas busato_programacao nas datas importadas — NUNCA apaga busato_registros (preserva 100% de Corretivas e Operação ao Vivo!)
     const importedDates = new Set(items.map((i) => i.data).filter(Boolean));
     const importedDatesArr = Array.from(importedDates) as string[];
     for (let i = list.length - 1; i >= 0; i--) {
@@ -3502,12 +3502,27 @@ export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoIt
     if (importedDatesArr.length > 0) {
       try {
         const db = supabase as any;
-        await Promise.all([
-          db.from("busato_programacao").delete().in("data", importedDatesArr),
-          db.from("busato_registros").delete().in("data", importedDatesArr),
-        ]);
+        await db.from("busato_programacao").delete().in("data", importedDatesArr);
       } catch {}
     }
+
+    const isNightShift = (hhmm?: string | null) => Boolean(hhmm && String(hhmm).padStart(5, "0") >= "18:00");
+    const hasLiveOperationalHistory = (r: RegistroOperacional) =>
+      (Array.isArray(r.corretivas) && r.corretivas.length > 0) ||
+      (Array.isArray(r.desvios) && r.desvios.length > 0) ||
+      Boolean(r.almoco && r.almoco.inicio) ||
+      Boolean(r.confirmacaoCampo?.confirmado) ||
+      (r.atrasoMinutos || 0) > 0 ||
+      r.statusApresentacao === "ATRASADO" ||
+      r.statusApresentacao === "NAO_APRESENTOU" ||
+      Boolean(r.houveTrocaEquipamento && r.placaReserva) ||
+      Boolean(r.observacaoExtra && r.observacaoExtra.trim());
+
+    // Ordena candidatos existentes priorizando os que já têm corretivas / apontamentos ao vivo
+    const existingCandidates = registros
+      .filter((r) => importedDates.has(r.data))
+      .sort((a, b) => Number(hasLiveOperationalHistory(b)) - Number(hasLiveOperationalHistory(a)));
+    const matchedRegIds = new Set<number>();
 
     for (const payload of items) {
       const novo: ProgramacaoItem = {
@@ -3547,16 +3562,11 @@ export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoIt
       list.push(novo);
       created.push(novo);
     }
-    await saveOverrideProgramacao(created);
 
-    // Automaticamente alimenta a operação do CCO (registros e cadastros) com os dados importados!
-    for (let i = registros.length - 1; i >= 0; i--) {
-      if (importedDates.has(registros[i].data)) {
-        registros.splice(i, 1);
-      }
-    }
+    // Mescla inteligente com busato_registros: preserva Corretivas, Atrasos, Placas/Motoristas confirmados e Escalas manuais!
     let maxRegId = registros.reduce((m, r) => Math.max(m, r.id || 0), 0);
-    const novosRegistros: RegistroOperacional[] = [];
+    const upsertedRegistros: RegistroOperacional[] = [];
+    const matchedEquipShiftKeys = new Set<string>();
 
     const opSet = new Set<string>((cadastros.operadores || []).map((o: any) => o.nome));
     const eqSet = new Set<string>((cadastros.equipamentos || []).map((e: any) => e.placa));
@@ -3570,44 +3580,139 @@ export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoIt
         .replace(/^BUSATO_/i, "")
         .replace(/\s*-\s*TERCEIROS/i, "")
         .trim();
+      const pNight = p.periodoTurno === "NOITE" || isNightShift(p.horarioInicio);
+      matchedEquipShiftKeys.add(`${p.data}__${cleanEquipName.toUpperCase()}__${pNight ? "N" : "D"}`);
 
-      const novoReg = recalculateRecordMetrics({
-        id: ++maxRegId,
-        data: p.data,
-        setor: p.setor,
-        tipoEquipamento: p.tipoEquipamento,
-        subcategoria:
-          p.secao === "EVENTUAL"
-            ? "Contingência / Eventual"
-            : p.periodoTurno === "NOITE"
-            ? "Turno Noite"
-            : "Habitual",
-        equipamentoNome: cleanEquipName,
-        equipamentoBruto: p.tipoEquipamentoBruto,
-        regimeHoras: p.regimeHoras,
-        ordemServico: p.os,
-        responsavel: p.responsavelVale
-          ? `${p.responsavelVale} (Letra ${p.letra})`
-          : `Letra ${p.letra} (${p.periodoTurno})`,
-        frenteServico: p.sublocal ? `${p.local} - ${p.sublocal}` : p.local || "Operação Portuária Geral",
-        atividade: p.descricaoAtividade || p.tagProgramacao || p.tipoEquipamentoBruto,
-        operador: p.operador,
-        placaPrincipal: p.placa,
-        placaReserva: p.placaReserva,
-        statusCodigo: "OPERANDO",
-        statusApresentacao: "NO_HORARIO",
-        horarioProgramadoApresentacao: p.horarioInicio,
-        horarioApresentacao: p.horarioInicio,
-        corretivas: [],
-        almoco: null,
-        desvios: [],
-        horasProgramadas: 10.5,
-        origem: "PORTO11_PROGRAMACAO",
-        letra: p.letra,
-        area: p.setor === "TPM" ? "TPM" : "MINÉRIO",
+      // Procura atendimento existente do mesmo dia (priorizando o que já tem corretiva/operação ao vivo)
+      const existing = existingCandidates.find((r) => {
+        if (r.data !== p.data || matchedRegIds.has(r.id)) return false;
+        const rNight = isNightShift(r.horarioProgramadoApresentacao);
+        if (p.os && r.ordemServico && r.ordemServico.trim().toUpperCase() === p.os.trim().toUpperCase()) {
+          return true;
+        }
+        if (
+          p.os1 &&
+          r.ordemServico &&
+          r.ordemServico.toUpperCase().includes(p.os1.trim().toUpperCase())
+        ) {
+          return true;
+        }
+        if (
+          (r.equipamentoNome || "").trim().toUpperCase() === cleanEquipName.toUpperCase() &&
+          rNight === pNight
+        ) {
+          return true;
+        }
+        if (
+          p.placa !== "A DEFINIR" &&
+          (r.placaPrincipal || "").trim().toUpperCase() === p.placa &&
+          rNight === pNight
+        ) {
+          return true;
+        }
+        return false;
       });
-      registros.push(novoReg);
-      novosRegistros.push(novoReg);
+
+      if (existing) {
+        matchedRegIds.add(existing.id);
+        const keepLivePlate =
+          Boolean(existing.placaPrincipal && existing.placaPrincipal !== "A DEFINIR") &&
+          (Boolean(existing.confirmacaoCampo?.confirmado) ||
+            hasLiveOperationalHistory(existing) ||
+            p.placa === "A DEFINIR");
+        const finalPlaca = keepLivePlate ? existing.placaPrincipal : p.placa || existing.placaPrincipal;
+        const finalReserva =
+          existing.houveTrocaEquipamento || existing.confirmacaoCampo?.confirmado
+            ? existing.placaReserva
+            : existing.placaReserva ?? p.placaReserva;
+        const finalOperador =
+          existing.operador &&
+          existing.operador !== "A DEFINIR" &&
+          (Boolean(existing.confirmacaoCampo?.confirmado) ||
+            hasLiveOperationalHistory(existing) ||
+            p.operador === "A DEFINIR")
+            ? existing.operador
+            : p.operador || existing.operador;
+        const finalFrente =
+          existing.confirmacaoCampo?.confirmado && existing.frenteServico
+            ? existing.frenteServico
+            : p.sublocal
+            ? `${p.local} - ${p.sublocal}`
+            : p.local || existing.frenteServico || "Operação Portuária Geral";
+
+        // Mantém a aba Programação coerente caso campo/CCO já tenha confirmado troca no dia
+        p.placa = finalPlaca;
+        p.placaReserva = finalReserva;
+        p.operador = finalOperador;
+
+        const mergedReg = recalculateRecordMetrics({
+          ...existing,
+          setor: p.setor || existing.setor,
+          tipoEquipamento: p.tipoEquipamento || existing.tipoEquipamento,
+          subcategoria:
+            p.secao === "EVENTUAL"
+              ? "Contingência / Eventual"
+              : p.periodoTurno === "NOITE"
+              ? "Turno Noite"
+              : existing.subcategoria || "Habitual",
+          equipamentoNome: cleanEquipName,
+          equipamentoBruto: p.tipoEquipamentoBruto,
+          regimeHoras: p.regimeHoras,
+          ordemServico: p.os || existing.ordemServico,
+          responsavel: p.responsavelVale
+            ? `${p.responsavelVale} (Letra ${p.letra})`
+            : existing.responsavel || `Letra ${p.letra} (${p.periodoTurno})`,
+          frenteServico: finalFrente,
+          atividade: p.descricaoAtividade || existing.atividade || p.tagProgramacao || p.tipoEquipamentoBruto,
+          operador: finalOperador,
+          placaPrincipal: finalPlaca,
+          placaReserva: finalReserva,
+          letra: p.letra,
+          area: p.setor === "TPM" ? "TPM" : "MINÉRIO",
+        });
+
+        const regIdx = registros.findIndex((x) => x.id === existing.id);
+        if (regIdx !== -1) registros[regIdx] = mergedReg;
+        upsertedRegistros.push(mergedReg);
+      } else {
+        const novoReg = recalculateRecordMetrics({
+          id: ++maxRegId,
+          data: p.data,
+          setor: p.setor,
+          tipoEquipamento: p.tipoEquipamento,
+          subcategoria:
+            p.secao === "EVENTUAL"
+              ? "Contingência / Eventual"
+              : p.periodoTurno === "NOITE"
+              ? "Turno Noite"
+              : "Habitual",
+          equipamentoNome: cleanEquipName,
+          equipamentoBruto: p.tipoEquipamentoBruto,
+          regimeHoras: p.regimeHoras,
+          ordemServico: p.os,
+          responsavel: p.responsavelVale
+            ? `${p.responsavelVale} (Letra ${p.letra})`
+            : `Letra ${p.letra} (${p.periodoTurno})`,
+          frenteServico: p.sublocal ? `${p.local} - ${p.sublocal}` : p.local || "Operação Portuária Geral",
+          atividade: p.descricaoAtividade || p.tagProgramacao || p.tipoEquipamentoBruto,
+          operador: p.operador,
+          placaPrincipal: p.placa,
+          placaReserva: p.placaReserva,
+          statusCodigo: "OPERANDO",
+          statusApresentacao: "NO_HORARIO",
+          horarioProgramadoApresentacao: p.horarioInicio,
+          horarioApresentacao: p.horarioInicio,
+          corretivas: [],
+          almoco: null,
+          desvios: [],
+          horasProgramadas: 10.5,
+          origem: "PORTO11_PROGRAMACAO",
+          letra: p.letra,
+          area: p.setor === "TPM" ? "TPM" : "MINÉRIO",
+        });
+        registros.push(novoReg);
+        upsertedRegistros.push(novoReg);
+      }
 
       // Auto-popular Cadastros (Operadores, Equipamentos e Locais) a partir da planilha
       if (p.operador && p.operador !== "A DEFINIR" && !p.operador.includes("EXTRA") && !opSet.has(p.operador)) {
@@ -3646,7 +3751,50 @@ export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoIt
       }
     }
 
-    await saveOverrideRegistro(novosRegistros);
+    // Remove APENAS duplicatas órfãs vazias geradas anteriormente pela planilha (NUNCA remove registros com corretivas, desvios, atrasos, confirmações ou escalas manuais!)
+    const staleEmptyIds: number[] = [];
+    for (let i = registros.length - 1; i >= 0; i--) {
+      const r = registros[i];
+      if (!importedDates.has(r.data)) continue;
+      if (matchedRegIds.has(r.id)) continue;
+      if (upsertedRegistros.some((u) => u.id === r.id)) continue;
+      if (hasLiveOperationalHistory(r)) continue;
+      if (r.origem && r.origem !== "PORTO11_PROGRAMACAO") continue;
+
+      const rNight = isNightShift(r.horarioProgramadoApresentacao);
+      const eqKey = `${r.data}__${(r.equipamentoNome || "").trim().toUpperCase()}__${rNight ? "N" : "D"}`;
+      if (matchedEquipShiftKeys.has(eqKey)) {
+        staleEmptyIds.push(r.id);
+        registros.splice(i, 1);
+      }
+    }
+
+    if (staleEmptyIds.length > 0) {
+      try {
+        const savedStr = localStorage.getItem(LS_REG_DIFF_KEY);
+        if (savedStr) {
+          const parsed = JSON.parse(savedStr);
+          const staleSet = new Set<number>(staleEmptyIds);
+          const nextUp = Array.isArray(parsed.upserted)
+            ? parsed.upserted.filter((u: any) => !staleSet.has(Number(u?.id)))
+            : [];
+          const nextDel = Array.from(
+            new Set<number>([...(parsed.deletedIds || []), ...staleEmptyIds])
+          );
+          localStorage.setItem(
+            LS_REG_DIFF_KEY,
+            JSON.stringify({ upserted: nextUp, deletedIds: nextDel })
+          );
+        }
+      } catch {}
+      try {
+        const db = supabase as any;
+        await db.from("busato_registros").delete().in("id", staleEmptyIds);
+      } catch {}
+    }
+
+    await saveOverrideProgramacao(created);
+    await saveOverrideRegistro(upsertedRegistros);
     saveOverrideCadastros(cadastros);
 
     return created.length;
@@ -3735,25 +3883,38 @@ export async function apiSincronizarProgramacaoParaOperacao(
     );
 
     if (foundIdx !== -1 && existentesDia.length > 0) {
-      usedIds.add(registros[foundIdx].id);
+      const cur = registros[foundIdx];
+      usedIds.add(cur.id);
+      const preserveConfirmed = Boolean(
+        cur.confirmacaoCampo?.confirmado || cur.houveTrocaEquipamento
+      );
       const merged = recalculateRecordMetrics({
-        ...registros[foundIdx],
-        setor: p.setor,
-        tipoEquipamento: p.tipoEquipamento,
+        ...cur,
+        setor: p.setor || cur.setor,
+        tipoEquipamento: p.tipoEquipamento || cur.tipoEquipamento,
         equipamentoNome: cleanEquipName,
         equipamentoBruto: p.tipoEquipamentoBruto,
         regimeHoras: p.regimeHoras,
-        ordemServico: p.os,
+        ordemServico: p.os || cur.ordemServico,
         responsavel: p.responsavelVale
           ? `${p.responsavelVale} (Letra ${p.letra})`
-          : `Letra ${p.letra} (${p.periodoTurno})`,
-        frenteServico: p.sublocal
-          ? `${p.local} - ${p.sublocal}`
-          : p.local || registros[foundIdx].frenteServico,
-        atividade: p.descricaoAtividade || p.tagProgramacao || p.tipoEquipamentoBruto,
-        operador: p.operador,
-        placaPrincipal: p.placa,
-        placaReserva: p.placaReserva,
+          : cur.responsavel || `Letra ${p.letra} (${p.periodoTurno})`,
+        frenteServico:
+          cur.confirmacaoCampo?.confirmado && cur.frenteServico
+            ? cur.frenteServico
+            : p.sublocal
+            ? `${p.local} - ${p.sublocal}`
+            : p.local || cur.frenteServico,
+        atividade: p.descricaoAtividade || cur.atividade || p.tagProgramacao || p.tipoEquipamentoBruto,
+        operador:
+          preserveConfirmed && cur.operador && cur.operador !== "A DEFINIR"
+            ? cur.operador
+            : p.operador || cur.operador,
+        placaPrincipal:
+          preserveConfirmed && cur.placaPrincipal && cur.placaPrincipal !== "A DEFINIR"
+            ? cur.placaPrincipal
+            : p.placa || cur.placaPrincipal,
+        placaReserva: preserveConfirmed ? cur.placaReserva : cur.placaReserva ?? p.placaReserva,
         letra: p.letra,
         area: p.setor === "TPM" ? "TPM" : "MINÉRIO",
       });
