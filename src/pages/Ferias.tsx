@@ -630,35 +630,44 @@ export default function Ferias() {
   }
 
   async function handleExportExcel() {
-    const rows = filteredVencimentos.map(({ func: f, vac, effectiveAdmissao, sit, isScheduled }) => ({
-      'Cód. DP': sit.codigoDp || '',
-      Colaborador: f.nome,
-      Cargo: f.cargo,
-      Contrato: f.departamento,
-      Turno: `${f.letra || ''} ${f.turno || ''}`.trim(),
-      'Data Admissão': formatDate(effectiveAdmissao),
-      'Início Aquisitivo': formatDate(sit.inicioAquisitivo),
-      'Fim Aquisitivo': formatDate(sit.fimAquisitivo),
-      'Fer. Venc.': sit.feriasVencidasCount,
-      'Fer. Prop.': sit.feriasProporcionais || '',
-      'Dias Direito': sit.diasDireito ?? '',
-      'Limite p/ Gozo (CLT)': formatDate(sit.limiteGozo || sit.proximoVencimento),
-      'Dias Afastamento': sit.diasAfastamento || 0,
-      Situação:
-        sit.situacao === 'VENCIDA'
-          ? 'CRÍTICO / RISCO DOBRA (<= 60d)'
-          : sit.situacao === 'VENCENDO'
-            ? 'PERÍODO VENCIDO (CONCESSIVO ABERTO)'
-            : sit.situacao === 'EM_DIA'
-              ? 'EM PERÍODO AQUISITIVO'
-              : 'SEM DATA',
-      'Última Férias': formatDate(f.ultima_ferias),
-      'Mês Programado': isScheduled ? vac?.scheduled_month || '' : '',
-      'Início Férias': isScheduled ? formatDate(vac?.start_date) : '—',
-      'Fim Férias': isScheduled ? formatDate(vac?.end_date) : '—',
-      'Dias Programados': isScheduled ? vac?.days_count || '' : '',
-    }));
-    await writeExcelFile(rows, 'Gestao_Ferias_DP', `Controle_Ferias_Porto_${todayIso}.xlsx`);
+    if (filteredVencimentos.length === 0) {
+      toast.warning('Nenhum colaborador encontrado no filtro atual para exportar.');
+      return;
+    }
+    try {
+      const rows = filteredVencimentos.map(({ func: f, vac, effectiveAdmissao, sit, isScheduled }) => ({
+        'Cód. DP': sit.codigoDp || '',
+        Colaborador: f.nome,
+        Cargo: f.cargo,
+        Contrato: f.departamento,
+        Turno: `${f.letra || ''} ${f.turno || ''}`.trim(),
+        'Data Admissão': formatDate(effectiveAdmissao),
+        'Início Aquisitivo': formatDate(sit.inicioAquisitivo),
+        'Fim Aquisitivo': formatDate(sit.fimAquisitivo),
+        'Fer. Venc.': sit.feriasVencidasCount,
+        'Fer. Prop.': sit.feriasProporcionais || '',
+        'Dias Direito': sit.diasDireito ?? '',
+        'Limite p/ Gozo (CLT)': formatDate(sit.limiteGozo || sit.proximoVencimento),
+        'Dias Afastamento': sit.diasAfastamento || 0,
+        Situação:
+          sit.situacao === 'VENCIDA'
+            ? 'CRÍTICO / RISCO DOBRA (<= 60d)'
+            : sit.situacao === 'VENCENDO'
+              ? 'PERÍODO VENCIDO (CONCESSIVO ABERTO)'
+              : sit.situacao === 'EM_DIA'
+                ? 'EM PERÍODO AQUISITIVO'
+                : 'SEM DATA',
+        'Última Férias': formatDate(f.ultima_ferias),
+        'Mês Programado': isScheduled ? vac?.scheduled_month || '' : '',
+        'Início Férias': isScheduled ? formatDate(vac?.start_date) : '—',
+        'Fim Férias': isScheduled ? formatDate(vac?.end_date) : '—',
+        'Dias Programados': isScheduled ? vac?.days_count || '' : '',
+      }));
+      await writeExcelFile(rows, `Controle_Ferias_Porto_${todayIso}.xlsx`, 'Gestao_Ferias_DP');
+      toast.success(`Planilha exportada com ${rows.length} colaboradores!`);
+    } catch (err: any) {
+      toast.error('Erro ao exportar Excel: ' + (err?.message || 'falha inesperada'));
+    }
   }
 
   const bulletinRows = useMemo(() => {

@@ -219,7 +219,10 @@ export async function writeExcelFile(
     }
   }
 
-  XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+  const safeSheetName = (sheetName || 'Planilha1').replace(/[\\/?*[\]:]/g, '_').slice(0, 31) || 'Planilha1';
+  const safeFilename = /\.xlsx?$/i.test(filename) ? filename : `${filename}.xlsx`;
 
-  XLSX.writeFile(workbook, filename);
+  XLSX.utils.book_append_sheet(workbook, worksheet, safeSheetName);
+
+  XLSX.writeFile(workbook, safeFilename);
 }
