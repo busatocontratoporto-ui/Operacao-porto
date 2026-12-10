@@ -169,16 +169,23 @@ export function recalculateRecordMetrics(rec: any): RegistroOperacional {
   const minRealApres = timeToMinutes(horarioApresentacao);
 
   let atrasoMinutos = 0;
-  if (minRealApres !== null && minRealApres > minProgApres) {
-    if (
-      rec.origem === "PLANILHA_HISTORICA" &&
-      horarioApresentacao === "08:00" &&
-      !rec.motivoAtrasoApresentacao &&
-      rec.statusCodigo !== "ATRASO_PORTARIA"
-    ) {
-      atrasoMinutos = 0;
-    } else {
-      atrasoMinutos = minRealApres - minProgApres;
+  if (minRealApres !== null) {
+    // Suporta turno noturno (19:00) com apresentação após a meia-noite (00:00..05:30)
+    const isNightShift = minProgApres >= 18 * 60;
+    const effectiveRealApres =
+      isNightShift && minRealApres < 6 * 60 ? minRealApres + 24 * 60 : minRealApres;
+
+    if (effectiveRealApres > minProgApres) {
+      if (
+        rec.origem === "PLANILHA_HISTORICA" &&
+        horarioApresentacao === "08:00" &&
+        !rec.motivoAtrasoApresentacao &&
+        rec.statusCodigo !== "ATRASO_PORTARIA"
+      ) {
+        atrasoMinutos = 0;
+      } else {
+        atrasoMinutos = effectiveRealApres - minProgApres;
+      }
     }
   }
 

@@ -392,15 +392,14 @@ export function BusatoProvider({ children }: { children: React.ReactNode }) {
           if (isCcoBulkSyncInFlight()) return;
           const newPayload = change?.new?.payload;
           if (newPayload) {
-            const updated = applyCloudRegistroPatchInMemory(newPayload);
-            if (updated?.confirmacaoCampo?.confirmado) {
-              loadApontamentoDia(apontamentoData);
-              loadCorretivasDia(cdData);
-              fetchAnalytics(buildFilterQuery(filters)).then(setAnalytics);
-            }
+            applyCloudRegistroPatchInMemory(newPayload);
+            loadApontamentoDia(apontamentoData);
+            loadCorretivasDia(cdData);
+            fetchAnalytics(buildFilterQuery(filters)).then(setAnalytics);
           } else {
             invalidateCcoMemoryCache();
             loadApontamentoDia(apontamentoData);
+            loadCorretivasDia(cdData);
           }
         }
       )
