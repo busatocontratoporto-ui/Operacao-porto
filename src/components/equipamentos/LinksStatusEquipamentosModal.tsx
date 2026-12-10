@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Copy,
   ExternalLink,
@@ -55,6 +55,8 @@ interface LinksStatusEquipamentosModalProps {
 }
 
 const FALLBACK_CADASTRO_ID = 'equipamentos_external_links_v1';
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const db = supabase as any;
 
 function generateSecureToken(): string {
   const bytes = new Uint8Array(18);
@@ -79,9 +81,6 @@ export function LinksStatusEquipamentosModal({
   const [responsavelNome, setResponsavelNome] = useState('');
   const [tipoEscopo, setTipoEscopo] = useState('TODOS');
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const db = supabase as any;
-
   const loadFallbackLinks = useCallback(async (): Promise<EquipamentoExternalLinkRow[]> => {
     const { data } = await db
       .from('busato_cadastros')
@@ -90,7 +89,7 @@ export function LinksStatusEquipamentosModal({
       .maybeSingle();
     const list = data?.payload?.links;
     return Array.isArray(list) ? (list as EquipamentoExternalLinkRow[]) : [];
-  }, [db]);
+  }, []);
 
   const saveFallbackLinks = useCallback(
     async (nextLinks: EquipamentoExternalLinkRow[]) => {
@@ -100,7 +99,7 @@ export function LinksStatusEquipamentosModal({
         updated_at: new Date().toISOString(),
       });
     },
-    [db]
+    []
   );
 
   const fetchLinks = useCallback(async () => {
@@ -124,14 +123,19 @@ export function LinksStatusEquipamentosModal({
     } finally {
       setLoading(false);
     }
-  }, [db, loadFallbackLinks]);
+  }, [loadFallbackLinks]);
+
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
       fetchLinks();
       if (onEnsureCloudSync) {
         onEnsureCloudSync().catch(() => {});
       }
+    } else if (!open) {
+      wasOpenRef.current = false;
     }
   }, [open, fetchLinks, onEnsureCloudSync]);
 
@@ -357,7 +361,7 @@ export function LinksStatusEquipamentosModal({
               Links Cadastrados ({links.length})
             </h4>
 
-            {loading ? (
+            {loading && links.length === 0 ? (
               <div className="py-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
                 <Loader2 className="w-4 h-4 animate-spin" /> Carregando links...
               </div>

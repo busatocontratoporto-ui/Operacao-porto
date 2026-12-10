@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Truck, Activity, BarChart3, Loader2, CheckCircle2, Wrench, Link2 } from 'lucide-react';
@@ -82,6 +82,12 @@ export default function GestaoEquipamentos() {
   const [syncingCco, setSyncingCco] = useState(false);
   const [statusSearchPreset, setStatusSearchPreset] = useState('');
   const [linksModalOpen, setLinksModalOpen] = useState(false);
+  const payloadRef = useRef<GestaoEquipamentosPayload | null>(null);
+  const lastLocalSaveMsRef = useRef<number>(0);
+
+  useEffect(() => {
+    payloadRef.current = payload;
+  }, [payload]);
 
   useEffect(() => {
     let mounted = true;
@@ -120,14 +126,19 @@ export default function GestaoEquipamentos() {
           filter: 'id=eq.gestao_equipamentos_v1',
         },
         (evt) => {
+          // Ignora eco imediato de gravação feita nesta própria aba
+          if (Date.now() - lastLocalSaveMsRef.current < 2500) return;
+
           const nextRow = evt.new as { payload?: Partial<GestaoEquipamentosPayload> } | undefined;
           const p = nextRow?.payload;
           if (p && Array.isArray(p.equipamentos) && p.equipamentos.length > 0) {
+            if (p.updatedAt && p.updatedAt === payloadRef.current?.updatedAt) return;
             const normalized: GestaoEquipamentosPayload = {
               equipamentos: p.equipamentos,
               statusLogs: Array.isArray(p.statusLogs) ? p.statusLogs : [],
               updatedAt: p.updatedAt || new Date().toISOString(),
             };
+            payloadRef.current = normalized;
             setPayload(normalized);
             try {
               localStorage.setItem('busato_gestao_equipamentos_v1', JSON.stringify(normalized));
@@ -168,8 +179,12 @@ export default function GestaoEquipamentos() {
       setPayload((prev) => {
         if (!prev) return prev;
         const next = updater(prev);
+        lastLocalSaveMsRef.current = Date.now();
         setSaving(true);
-        saveGestaoEquipamentos(next, syncCco).finally(() => setSaving(false));
+        saveGestaoEquipamentos(next, syncCco).finally(() => {
+          lastLocalSaveMsRef.current = Date.now();
+          setSaving(false);
+        });
         return next;
       });
     },
@@ -355,9 +370,21 @@ export default function GestaoEquipamentos() {
   }, [payload?.equipamentos]);
 
   const handleEnsureCloudSync = useCallback(async () => {
-    if (!payload) return;
-    await saveGestaoEquipamentos(payload, false);
-  }, [payload]);
+    const current = payloadRef.current;
+    if (!current) return;
+    // Só grava na nuvem caso o documento gestao_equipamentos_v1 ainda não exista no banco
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const db = supabase as any;
+    const { data } = await db
+      .from('busato_cadastros')
+      .select('id')
+      .eq('id', 'gestao_equipamentos_v1')
+      .maybeSingle();
+    if (!data) {
+      lastLocalSaveMsRef.current = Date.now();
+      await saveGestaoEquipamentos(current, false);
+    }
+  }, []);
 
   return (
     <div className="flex flex-col min-h-screen bg-background -m-4 md:-m-6">
