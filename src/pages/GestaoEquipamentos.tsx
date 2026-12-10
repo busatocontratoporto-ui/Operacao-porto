@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Truck, Activity, BarChart3, Loader2, CheckCircle2, Wrench } from 'lucide-react';
+import { Truck, Activity, BarChart3, Loader2, CheckCircle2, Wrench, Link2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { usePermissions } from '@/hooks/usePermissions';
 import { getPortoPeriod, type PeriodRange } from '@/components/filters/PeriodFilter';
@@ -35,6 +36,7 @@ import {
 import { EquipamentosCadastroTab } from '@/components/equipamentos/EquipamentosCadastroTab';
 import { EquipamentosStatusTab } from '@/components/equipamentos/EquipamentosStatusTab';
 import { EquipamentosAnaliseTab } from '@/components/equipamentos/EquipamentosAnaliseTab';
+import { LinksStatusEquipamentosModal } from '@/components/equipamentos/LinksStatusEquipamentosModal';
 
 const SUB_TABS = [
   {
@@ -79,6 +81,7 @@ export default function GestaoEquipamentos() {
   const [saving, setSaving] = useState(false);
   const [syncingCco, setSyncingCco] = useState(false);
   const [statusSearchPreset, setStatusSearchPreset] = useState('');
+  const [linksModalOpen, setLinksModalOpen] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -101,6 +104,43 @@ export default function GestaoEquipamentos() {
       });
     return () => {
       mounted = false;
+    };
+  }, []);
+
+  // Escuta atualizações ao vivo enviadas pelo Gestor de Frotas via Link Externo
+  useEffect(() => {
+    const channel = supabase
+      .channel('gestao_equipamentos_external_sync')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'busato_cadastros',
+          filter: 'id=eq.gestao_equipamentos_v1',
+        },
+        (evt) => {
+          const nextRow = evt.new as { payload?: Partial<GestaoEquipamentosPayload> } | undefined;
+          const p = nextRow?.payload;
+          if (p && Array.isArray(p.equipamentos) && p.equipamentos.length > 0) {
+            const normalized: GestaoEquipamentosPayload = {
+              equipamentos: p.equipamentos,
+              statusLogs: Array.isArray(p.statusLogs) ? p.statusLogs : [],
+              updatedAt: p.updatedAt || new Date().toISOString(),
+            };
+            setPayload(normalized);
+            try {
+              localStorage.setItem('busato_gestao_equipamentos_v1', JSON.stringify(normalized));
+            } catch {
+              // ignore
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
     };
   }, []);
 
@@ -306,6 +346,19 @@ export default function GestaoEquipamentos() {
 
   const canWrite = canCreate('gestao_equipamentos') || canEdit('gestao_equipamentos');
 
+  const tiposDisponiveis = useMemo(() => {
+    const s = new Set<string>();
+    (payload?.equipamentos || []).forEach((e) => {
+      if (e.tipoFamiliaCCO) s.add(e.tipoFamiliaCCO);
+    });
+    return Array.from(s).sort();
+  }, [payload?.equipamentos]);
+
+  const handleEnsureCloudSync = useCallback(async () => {
+    if (!payload) return;
+    await saveGestaoEquipamentos(payload, false);
+  }, [payload]);
+
   return (
     <div className="flex flex-col min-h-screen bg-background -m-4 md:-m-6">
       {/* Header Fixo */}
@@ -341,6 +394,20 @@ export default function GestaoEquipamentos() {
               Cadastro Frota Porto, controle diário por data com colaborador alocado na placa e Análise Operacional comparando CCO × Medição × Contratos
             </p>
           </div>
+
+          {canWrite && (
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/5"
+                onClick={() => setLinksModalOpen(true)}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                Link Externo (Status Frota)
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* Barra das 3 Subabas */}
@@ -410,6 +477,7 @@ export default function GestaoEquipamentos() {
                   onSyncCcoNow={handleSyncCcoNow}
                   onExportExcel={() => exportFrotaPortoExcelExecutive(payload.equipamentos)}
                   onExportPdf={() => exportFrotaPortoPdfExecutive(payload.equipamentos)}
+                  onOpenExternalLinks={canWrite ? () => setLinksModalOpen(true) : undefined}
                   onGoToStatusWithPlate={(placa) => {
                     setStatusSearchPreset(placa);
                     navigate('/equipamentos/status');
@@ -428,6 +496,7 @@ export default function GestaoEquipamentos() {
                   onOpenAnaliseOperacional={() => navigate('/equipamentos/analise')}
                   onExportExcel={() => exportFrotaPortoExcelExecutive(payload.equipamentos)}
                   onExportPdf={() => exportFrotaPortoPdfExecutive(payload.equipamentos)}
+                  onOpenExternalLinks={canWrite ? () => setLinksModalOpen(true) : undefined}
                   onRegisterStatusUpdate={handleRegisterStatusUpdate}
                 />
               )}
@@ -450,6 +519,14 @@ export default function GestaoEquipamentos() {
           </AnimatePresence>
         )}
       </div>
+
+      <LinksStatusEquipamentosModal
+        open={linksModalOpen}
+        onOpenChange={setLinksModalOpen}
+        tiposDisponiveis={tiposDisponiveis}
+        colaboradores={colaboradores}
+        onEnsureCloudSync={handleEnsureCloudSync}
+      />
     </div>
   );
 }

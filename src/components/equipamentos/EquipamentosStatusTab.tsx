@@ -16,6 +16,7 @@ import {
   FileText,
   X,
   MapPin,
+  Link2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -76,6 +77,7 @@ interface EquipamentosStatusTabProps {
   onOpenAnaliseOperacional: () => void;
   onExportExcel?: () => void;
   onExportPdf?: () => void;
+  onOpenExternalLinks?: () => void;
   onRegisterStatusUpdate: (params: {
     equipamento: EquipamentoPorto;
     statusNovo: StatusOperacionalEquipamento;
@@ -118,6 +120,7 @@ export function EquipamentosStatusTab({
   onOpenAnaliseOperacional,
   onExportExcel,
   onExportPdf,
+  onOpenExternalLinks,
   onRegisterStatusUpdate,
 }: EquipamentosStatusTabProps) {
   const [subView, setSubView] = useState<'PAINEL_DIARIO' | 'INDICADORES' | 'HISTORICO'>('PAINEL_DIARIO');
@@ -491,6 +494,17 @@ export function EquipamentosStatusTab({
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
+          {canEdit && onOpenExternalLinks && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/5"
+              onClick={onOpenExternalLinks}
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              Link Status Frota
+            </Button>
+          )}
           {onExportExcel && (
             <Button size="sm" variant="outline" className="h-8 text-xs gap-1.5" onClick={onExportExcel}>
               <Download className="w-3.5 h-3.5 text-emerald-600" />

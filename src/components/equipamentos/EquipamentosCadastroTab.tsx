@@ -52,6 +52,7 @@ interface EquipamentosCadastroTabProps {
   onSyncCcoNow: () => void;
   onExportExcel: () => void;
   onExportPdf: () => void;
+  onOpenExternalLinks?: () => void;
   onGoToStatusWithPlate: (placa: string) => void;
 }
 
@@ -104,6 +105,7 @@ export function EquipamentosCadastroTab({
   onSyncCcoNow,
   onExportExcel,
   onExportPdf,
+  onOpenExternalLinks,
   onGoToStatusWithPlate,
 }: EquipamentosCadastroTabProps) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -353,6 +355,17 @@ export function EquipamentosCadastroTab({
                     Importar RELEQUIP (Frota Porto)
                   </Button>
                 </>
+              )}
+              {canEdit && onOpenExternalLinks && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-9 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/5"
+                  onClick={onOpenExternalLinks}
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  Link Status Frota
+                </Button>
               )}
               {canEdit && (
                 <Button

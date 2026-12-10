@@ -23,6 +23,7 @@ import GestaoPessoasPainel from "./pages/GestaoPessoasPainel";
 import Ponto from "./pages/Ponto";
 import LancamentoPontoExterno from "./pages/LancamentoPontoExterno";
 import ConfirmacaoOperacaoExterno from "./pages/ConfirmacaoOperacaoExterno";
+import AtualizacaoStatusEquipamentosExterno from "./pages/AtualizacaoStatusEquipamentosExterno";
 import Ferias from "./pages/Ferias";
 import Atestados from "./pages/Atestados";
 import EvolucaoContrato from "./pages/EvolucaoContrato";
@@ -248,6 +249,7 @@ const App = () => (
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/lancamento-ponto/:token" element={<LancamentoPontoExterno />} />
             <Route path="/confirmacao-cco/:token" element={<ConfirmacaoOperacaoExterno />} />
+            <Route path="/status-equipamentos/:token" element={<AtualizacaoStatusEquipamentosExterno />} />
             <Route path="/*" element={<ProtectedRoutes />} />
           </Routes>
         </AuthProvider>
