@@ -24,6 +24,7 @@ import Ponto from "./pages/Ponto";
 import LancamentoPontoExterno from "./pages/LancamentoPontoExterno";
 import ConfirmacaoOperacaoExterno from "./pages/ConfirmacaoOperacaoExterno";
 import AtualizacaoStatusEquipamentosExterno from "./pages/AtualizacaoStatusEquipamentosExterno";
+import MecanicoCampoExterno from "./pages/MecanicoCampoExterno";
 import Ferias from "./pages/Ferias";
 import Atestados from "./pages/Atestados";
 import EvolucaoContrato from "./pages/EvolucaoContrato";
@@ -250,6 +251,7 @@ const App = () => (
             <Route path="/lancamento-ponto/:token" element={<LancamentoPontoExterno />} />
             <Route path="/confirmacao-cco/:token" element={<ConfirmacaoOperacaoExterno />} />
             <Route path="/status-equipamentos/:token" element={<AtualizacaoStatusEquipamentosExterno />} />
+            <Route path="/mecanico-campo/:token" element={<MecanicoCampoExterno />} />
             <Route path="/*" element={<ProtectedRoutes />} />
           </Routes>
         </AuthProvider>

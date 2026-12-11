@@ -36,7 +36,13 @@ import {
 import { EquipamentosCadastroTab } from '@/components/equipamentos/EquipamentosCadastroTab';
 import { EquipamentosStatusTab } from '@/components/equipamentos/EquipamentosStatusTab';
 import { EquipamentosAnaliseTab } from '@/components/equipamentos/EquipamentosAnaliseTab';
+import { EquipamentosMecanicoCampoTab } from '@/components/equipamentos/EquipamentosMecanicoCampoTab';
 import { LinksStatusEquipamentosModal } from '@/components/equipamentos/LinksStatusEquipamentosModal';
+import {
+  STATUS_ORDEM_MECANICO_META,
+  loadOrdensMecanicoCampo,
+  type OrdemMecanicoCampo,
+} from '@/lib/mecanico-campo-service';
 
 const SUB_TABS = [
   {
@@ -50,6 +56,12 @@ const SUB_TABS = [
     path: '/equipamentos/status',
     label: 'Status',
     icon: Activity,
+  },
+  {
+    id: 'mecanico-campo',
+    path: '/equipamentos/mecanico-campo',
+    label: 'Mecânico de Campo',
+    icon: Wrench,
   },
   {
     id: 'analise',
@@ -68,6 +80,7 @@ export default function GestaoEquipamentos() {
 
   const activeTab: SubTabId = useMemo(() => {
     if (tab === 'status') return 'status';
+    if (tab === 'mecanico-campo') return 'mecanico-campo';
     if (tab === 'analise') return 'analise';
     return 'cadastro';
   }, [tab]);
@@ -82,6 +95,8 @@ export default function GestaoEquipamentos() {
   const [syncingCco, setSyncingCco] = useState(false);
   const [statusSearchPreset, setStatusSearchPreset] = useState('');
   const [linksModalOpen, setLinksModalOpen] = useState(false);
+  const [ordensMecanico, setOrdensMecanico] = useState<OrdemMecanicoCampo[]>([]);
+  const [usingMecanicoFallback, setUsingMecanicoFallback] = useState(false);
   const payloadRef = useRef<GestaoEquipamentosPayload | null>(null);
   const lastLocalSaveMsRef = useRef<number>(0);
 
@@ -98,11 +113,14 @@ export default function GestaoEquipamentos() {
         .from('funcionarios')
         .select('id, nome, cargo, turno, letra, cpf, frente_atendimento')
         .order('nome'),
+      loadOrdensMecanicoCampo(),
     ])
-      .then(([eqData, funcRes]) => {
+      .then(([eqData, funcRes, mecRes]) => {
         if (!mounted) return;
         setPayload(eqData);
         if (funcRes.data) setColaboradores(funcRes.data as ColaboradorOption[]);
+        setOrdensMecanico(mecRes.ordens);
+        setUsingMecanicoFallback(mecRes.usingFallback);
         setLoading(false);
       })
       .catch(() => {
@@ -154,6 +172,55 @@ export default function GestaoEquipamentos() {
       supabase.removeChannel(channel);
     };
   }, []);
+
+  // Escuta atualizações ao vivo das ordens do Mecânico de Campo e paradas do CCO
+  useEffect(() => {
+    const mecChannel = supabase
+      .channel('gestao_equipamentos_mecanico_sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'mecanico_campo_ordens' },
+        () => {
+          loadOrdensMecanicoCampo()
+            .then((res) => {
+              setOrdensMecanico(res.ordens);
+              setUsingMecanicoFallback(res.usingFallback);
+            })
+            .catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'busato_cadastros',
+          filter: 'id=eq.mecanico_campo_v1',
+        },
+        () => {
+          loadOrdensMecanicoCampo()
+            .then((res) => {
+              setOrdensMecanico(res.ordens);
+              setUsingMecanicoFallback(res.usingFallback);
+            })
+            .catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'busato_registros' },
+        () => {
+          fetchCcoRegistrosPeriod(period.start, period.end)
+            .then((regs) => setCcoRegistros(regs))
+            .catch(() => {});
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(mecChannel);
+    };
+  }, [period.start, period.end]);
 
   // Carrega dados reais do CCO e da Medição Porto no período selecionado
   useEffect(() => {
@@ -361,6 +428,18 @@ export default function GestaoEquipamentos() {
 
   const canWrite = canCreate('gestao_equipamentos') || canEdit('gestao_equipamentos');
 
+  const mecanicoBadges = useMemo(() => {
+    const ativas = ordensMecanico.filter((o) => STATUS_ORDEM_MECANICO_META[o.status]?.isActive);
+    const noEquip = ativas.filter((o) => o.status === 'NO_EQUIPAMENTO').length;
+    return { totalAtivas: ativas.length, noEquip };
+  }, [ordensMecanico]);
+
+  const handlePayloadSyncedFromMecanico = useCallback((nextPayload: GestaoEquipamentosPayload) => {
+    lastLocalSaveMsRef.current = Date.now();
+    payloadRef.current = nextPayload;
+    setPayload(nextPayload);
+  }, []);
+
   const tiposDisponiveis = useMemo(() => {
     const s = new Set<string>();
     (payload?.equipamentos || []).forEach((e) => {
@@ -464,6 +543,19 @@ export default function GestaoEquipamentos() {
                     {dashboard.kpis.emManutencaoAgora} manut.
                   </span>
                 )}
+                {t.id === 'mecanico-campo' && mecanicoBadges.totalAtivas > 0 && (
+                  <span
+                    className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                      mecanicoBadges.noEquip > 0
+                        ? 'bg-emerald-500/15 text-emerald-700'
+                        : 'bg-amber-500/15 text-amber-800'
+                    }`}
+                  >
+                    {mecanicoBadges.noEquip > 0
+                      ? `${mecanicoBadges.noEquip} em reparo`
+                      : `${mecanicoBadges.totalAtivas} fila`}
+                  </span>
+                )}
                 {t.id === 'analise' && dashboard.kpis.divergenciasOperadorCount > 0 && (
                   <span className="text-[10px] font-mono bg-amber-500/15 text-amber-800 px-1.5 py-0.2 rounded-full">
                     {dashboard.kpis.divergenciasOperadorCount} diverg.
@@ -525,6 +617,20 @@ export default function GestaoEquipamentos() {
                   onExportPdf={() => exportFrotaPortoPdfExecutive(payload.equipamentos)}
                   onOpenExternalLinks={canWrite ? () => setLinksModalOpen(true) : undefined}
                   onRegisterStatusUpdate={handleRegisterStatusUpdate}
+                />
+              )}
+
+              {activeTab === 'mecanico-campo' && (
+                <EquipamentosMecanicoCampoTab
+                  equipamentos={payload.equipamentos}
+                  ccoRegistros={ccoRegistros}
+                  colaboradores={colaboradores}
+                  ordens={ordensMecanico}
+                  usingFallback={usingMecanicoFallback}
+                  canWrite={canWrite}
+                  currentPayload={payload}
+                  onOrdensChange={setOrdensMecanico}
+                  onPayloadSynced={handlePayloadSyncedFromMecanico}
                 />
               )}
 

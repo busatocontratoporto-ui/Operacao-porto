@@ -54,6 +54,7 @@ const navGroups: NavGroup[] = [
     items: [
       { to: '/equipamentos/cadastro', icon: Truck, label: 'Equipamentos', key: 'gestao_equipamentos' },
       { to: '/equipamentos/status', icon: Activity, label: 'Status', key: 'gestao_equipamentos' },
+      { to: '/equipamentos/mecanico-campo', icon: Wrench, label: 'Mecânico de Campo', key: 'gestao_equipamentos' },
       { to: '/equipamentos/analise', icon: BarChart3, label: 'Análise Operacional', key: 'gestao_equipamentos' },
     ],
   },
