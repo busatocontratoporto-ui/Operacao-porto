@@ -30,6 +30,8 @@ import {
 import {
   FALLBACK_MECANICO_DOC_ID,
   PRIORIDADE_MECANICO_META,
+  ensureFallbackOrdensSyncedToTable,
+  generateUuidV4,
   sortOrdensFilaAtiva,
   type MecanicoCampoExternalLink,
   type OrdemMecanicoCampo,
@@ -118,6 +120,7 @@ export function LinksMecanicoCampoModal({
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true;
       fetchLinks();
+      ensureFallbackOrdensSyncedToTable().catch(() => {});
     } else if (!open) {
       wasOpenRef.current = false;
     }
@@ -187,7 +190,7 @@ export function LinksMecanicoCampoModal({
     try {
       const token = generateSecureToken();
       const newRow: MecanicoCampoExternalLink = {
-        id: crypto.randomUUID ? crypto.randomUUID() : `mec-lnk-${Date.now()}`,
+        id: generateUuidV4(),
         token,
         titulo: cleanTitle,
         mecanico_nome: mecanicoNome.trim(),
@@ -195,25 +198,24 @@ export function LinksMecanicoCampoModal({
         created_at: new Date().toISOString(),
       };
 
-      if (!usingFallbackStore) {
-        const { data, error } = await db
-          .from('mecanico_campo_links')
-          .insert({
-            token: newRow.token,
-            titulo: newRow.titulo,
-            mecanico_nome: newRow.mecanico_nome,
-            ativo: true,
-            created_by: user?.id || null,
-          })
-          .select('*')
-          .single();
+      const { data, error } = await db
+        .from('mecanico_campo_links')
+        .insert({
+          token: newRow.token,
+          titulo: newRow.titulo,
+          mecanico_nome: newRow.mecanico_nome,
+          ativo: true,
+          created_by: user?.id || null,
+        })
+        .select('*')
+        .single();
 
-        if (!error && data) {
-          setLinks((prev) => [data as MecanicoCampoExternalLink, ...prev]);
-          setTitulo('');
-          await copyLink(newRow.token);
-          return;
-        }
+      if (!error && data) {
+        setUsingFallbackStore(false);
+        setLinks((prev) => [data as MecanicoCampoExternalLink, ...prev]);
+        setTitulo('');
+        await copyLink(newRow.token);
+        return;
       }
 
       setUsingFallbackStore(true);

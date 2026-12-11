@@ -117,6 +117,9 @@ CREATE POLICY "rls_mecanico_campo_links_manage"
     OR public.has_module_permission('cco', 'edit')
   );
 
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.mecanico_campo_ordens TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.mecanico_campo_links TO authenticated;
+
 -- Habilita Realtime para atualização instantânea entre Gestor, Mecânico e CCO
 DO $$
 BEGIN
@@ -202,6 +205,67 @@ BEGIN
     v_link_titulo := coalesce(v_fb_link->>'titulo', 'Atendimento — Mecânico de Campo');
     v_link_mecanico := coalesce(v_fb_link->>'mecanico_nome', '');
   END IF;
+
+  -- Auto-importa eventuais ordens salvas no documento fallback ('mecanico_campo_v1') antes da migration
+  INSERT INTO public.mecanico_campo_ordens (
+    id, codigo_os, data_referencia, equipamento_id, placa, te_tag, tipo_equipamento,
+    modelo, setor, prioridade, sequencia, status, local_tipo, local_detalhe,
+    defeito_relatado, orientacao_gestor, mecanico_id, mecanico_nome, direcionado_por_nome,
+    direcionado_em, deslocamento_inicio_em, chegada_equipamento_em, concluido_em,
+    diagnostico_mecanico, servico_executado, pecas_utilizadas, direcionamento_equipamento,
+    previsao_liberacao_data, os_manutencao, cco_registro_id, cco_parada_id, origem,
+    created_at, updated_at
+  )
+  SELECT
+    CASE
+      WHEN coalesce(elem->>'id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        THEN (elem->>'id')::uuid
+      ELSE gen_random_uuid()
+    END,
+    coalesce(elem->>'codigo_os', 'MC-1001'),
+    coalesce(elem->>'data_referencia', v_today),
+    coalesce((elem->>'equipamento_id')::integer, 0),
+    coalesce(elem->>'placa', ''),
+    coalesce(elem->>'te_tag', ''),
+    coalesce(elem->>'tipo_equipamento', ''),
+    coalesce(elem->>'modelo', ''),
+    coalesce(elem->>'setor', 'MFE'),
+    coalesce(elem->>'prioridade', 'NORMAL'),
+    GREATEST(1, coalesce((elem->>'sequencia')::integer, 1)),
+    coalesce(elem->>'status', 'NA_FILA'),
+    coalesce(elem->>'local_tipo', 'AREA'),
+    coalesce(elem->>'local_detalhe', ''),
+    coalesce(elem->>'defeito_relatado', ''),
+    coalesce(elem->>'orientacao_gestor', ''),
+    coalesce(elem->>'mecanico_id', ''),
+    coalesce(elem->>'mecanico_nome', ''),
+    coalesce(elem->>'direcionado_por_nome', ''),
+    coalesce(nullif(elem->>'direcionado_em', '')::timestamptz, now()),
+    nullif(elem->>'deslocamento_inicio_em', '')::timestamptz,
+    nullif(elem->>'chegada_equipamento_em', '')::timestamptz,
+    nullif(elem->>'concluido_em', '')::timestamptz,
+    coalesce(elem->>'diagnostico_mecanico', ''),
+    coalesce(elem->>'servico_executado', ''),
+    coalesce(elem->>'pecas_utilizadas', ''),
+    coalesce(elem->>'direcionamento_equipamento', ''),
+    coalesce(elem->>'previsao_liberacao_data', ''),
+    coalesce(elem->>'os_manutencao', ''),
+    nullif(elem->>'cco_registro_id', '')::bigint,
+    nullif(elem->>'cco_parada_id', '')::bigint,
+    coalesce(elem->>'origem', 'FROTA'),
+    coalesce(nullif(elem->>'created_at', '')::timestamptz, now()),
+    coalesce(nullif(elem->>'updated_at', '')::timestamptz, now())
+  FROM public.busato_cadastros c,
+       jsonb_array_elements(
+         CASE WHEN jsonb_typeof(c.payload->'ordens') = 'array' THEN c.payload->'ordens' ELSE '[]'::jsonb END
+       ) elem
+  WHERE c.id = 'mecanico_campo_v1'
+    AND coalesce(elem->>'codigo_os', '') <> ''
+    AND NOT EXISTS (
+      SELECT 1 FROM public.mecanico_campo_ordens ex
+      WHERE ex.codigo_os = (elem->>'codigo_os')
+    )
+  ON CONFLICT (id) DO NOTHING;
 
   -- Fila ativa ordenada rigorosamente por:
   --   1) Em atendimento no equipamento primeiro

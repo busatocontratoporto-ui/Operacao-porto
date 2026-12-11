@@ -63,6 +63,7 @@ import {
   formatIsoDateTimeShortBr,
   formatMinutesHuman,
   generateNextCodigoOs,
+  generateUuidV4,
   getTodayIsoSp,
   saveBatchSequenciaOrdens,
   saveOrdemMecanicoCampo,
@@ -112,9 +113,11 @@ export function EquipamentosMecanicoCampoTab({
   onOrdensChange,
   onPayloadSynced,
 }: EquipamentosMecanicoCampoTabProps) {
-  const { profile, user } = useAuth();
+  const { user } = useAuth();
   const defaultDispatcherName =
-    profile?.full_name || user?.email?.split('@')[0]?.toUpperCase() || '';
+    (user?.user_metadata?.full_name as string) ||
+    user?.email?.split('@')[0]?.toUpperCase() ||
+    '';
 
   const [subView, setSubView] = useState<'FILA_ATIVA' | 'HISTORICO'>('FILA_ATIVA');
   const [search, setSearch] = useState('');
@@ -454,7 +457,7 @@ export function EquipamentosMecanicoCampoTab({
             updated_at: nowIso,
           }
         : {
-            id: crypto.randomUUID ? crypto.randomUUID() : `mc-${Date.now()}`,
+            id: generateUuidV4(),
             codigo_os: generateNextCodigoOs(ordens),
             data_referencia: getTodayIsoSp(),
             equipamento_id: eq.id,

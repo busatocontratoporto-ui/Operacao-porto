@@ -27,6 +27,7 @@ import {
   PRIORIDADE_MECANICO_META,
   STATUS_ORDEM_MECANICO_META,
   diffMinutesIso,
+  ensureFallbackOrdensSyncedToTable,
   formatIsoDateTimeShortBr,
   formatMinutesHuman,
   getTodayIsoSp,
@@ -100,6 +101,7 @@ export default function MecanicoCampoExterno() {
       return '';
     }
   });
+  const [filtroMecanicoFila, setFiltroMecanicoFila] = useState<string>('TODOS');
 
   const loadContext = useCallback(async () => {
     if (!token) {
@@ -111,6 +113,9 @@ export default function MecanicoCampoExterno() {
 
     setLoading(true);
     try {
+      // Caso haja ordens salvas anteriormente no documento fallback / cache local, sincroniza para a tabela oficial
+      await ensureFallbackOrdensSyncedToTable();
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const db = supabase as any;
       const { data, error } = await db.rpc('get_external_mecanico_campo_context', {
@@ -212,18 +217,61 @@ export default function MecanicoCampoExterno() {
       const lInfo: ExternalMecanicoLinkInfo = data.link;
       setLinkInfo(lInfo);
 
-      const ativas: OrdemMecanicoCampo[] = sortOrdensFilaAtiva(
-        Array.isArray(data.ordens_ativas) ? data.ordens_ativas : []
-      );
-      const concl: OrdemMecanicoCampo[] = Array.isArray(data.concluidas_hoje)
+      let ativas: OrdemMecanicoCampo[] = Array.isArray(data.ordens_ativas)
+        ? data.ordens_ativas
+        : [];
+      let concl: OrdemMecanicoCampo[] = Array.isArray(data.concluidas_hoje)
         ? data.concluidas_hoje
         : [];
 
+      // Complementa com eventuais ordens do fallback/cache local caso o navegador esteja autenticado
+      try {
+        const extra = await loadOrdensMecanicoCampo();
+        if (extra.ordens.length > 0) {
+          const codesAtivas = new Set(ativas.map((o) => o.codigo_os || o.id));
+          const missingAtivas = extra.ordens.filter(
+            (o) =>
+              STATUS_ORDEM_MECANICO_META[o.status]?.isActive &&
+              !codesAtivas.has(o.codigo_os || o.id) &&
+              (!lInfo?.mecanico_nome ||
+                !o.mecanico_nome ||
+                o.mecanico_nome.trim().toUpperCase() === lInfo.mecanico_nome.trim().toUpperCase())
+          );
+          if (missingAtivas.length > 0) {
+            ativas = [...ativas, ...missingAtivas];
+          }
+
+          const today = getTodayIsoSp();
+          const codesConcl = new Set(concl.map((o) => o.codigo_os || o.id));
+          const missingConcl = extra.ordens.filter(
+            (o) =>
+              o.status === 'CONCLUIDO' &&
+              (o.data_referencia === today || (o.concluido_em || '').slice(0, 10) === today) &&
+              !codesConcl.has(o.codigo_os || o.id)
+          );
+          if (missingConcl.length > 0) {
+            concl = [...missingConcl, ...concl];
+          }
+        }
+      } catch {
+        // acesso externo anônimo segue apenas com o retorno da RPC
+      }
+
+      ativas = sortOrdensFilaAtiva(ativas);
       setOrdensAtivas(ativas);
       setConcluidasHoje(concl);
 
-      if (!mecanicoNome && lInfo?.mecanico_nome) {
-        setMecanicoNome(lInfo.mecanico_nome);
+      if (!mecanicoNome) {
+        if (lInfo?.mecanico_nome) {
+          setMecanicoNome(lInfo.mecanico_nome);
+        } else {
+          const uniqueMecs = Array.from(
+            new Set(ativas.map((o) => (o.mecanico_nome || '').trim()).filter(Boolean))
+          );
+          if (uniqueMecs.length === 1) {
+            setMecanicoNome(uniqueMecs[0]);
+          }
+        }
       }
 
       setDrafts((prev) => {
@@ -251,6 +299,18 @@ export default function MecanicoCampoExterno() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'mecanico_campo_ordens' },
+        () => {
+          loadContext();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'busato_cadastros',
+          filter: `id=eq.${FALLBACK_MECANICO_DOC_ID}`,
+        },
         () => {
           loadContext();
         }
@@ -393,8 +453,58 @@ export default function MecanicoCampoExterno() {
       });
 
       if (error || !data?.ok) {
-        toast.error(data?.error || error?.message || 'Não foi possível registrar a ação.');
-        return;
+        // Tenta fallback direto caso a ordem ainda estivesse apenas no documento auxiliar
+        try {
+          const nowIso = new Date().toISOString();
+          let fbOrder: OrdemMecanicoCampo = { ...ordem, mecanico_nome: mec, updated_at: nowIso };
+          if (acao === 'DESLOCAMENTO') {
+            fbOrder = { ...fbOrder, status: 'EM_DESLOCAMENTO', deslocamento_inicio_em: ordem.deslocamento_inicio_em || nowIso };
+          } else if (acao === 'CHEGADA') {
+            fbOrder = { ...fbOrder, status: 'NO_EQUIPAMENTO', chegada_equipamento_em: ordem.chegada_equipamento_em || nowIso };
+          } else if (acao === 'PROGRESSO') {
+            fbOrder = {
+              ...fbOrder,
+              diagnostico_mecanico: draft.diagnostico.trim(),
+              servico_executado: draft.servicoExecutado.trim(),
+              pecas_utilizadas: draft.pecasUtilizadas.trim(),
+              direcionamento_equipamento: draft.direcionamento,
+              previsao_liberacao_data: draft.previsaoData,
+              os_manutencao: draft.osManutencao.trim().toUpperCase(),
+            };
+          } else if (acao === 'CONCLUIR') {
+            fbOrder = {
+              ...fbOrder,
+              status: 'CONCLUIDO',
+              chegada_equipamento_em: ordem.chegada_equipamento_em || nowIso,
+              concluido_em: nowIso,
+              diagnostico_mecanico: draft.diagnostico.trim(),
+              servico_executado: draft.servicoExecutado.trim(),
+              pecas_utilizadas: draft.pecasUtilizadas.trim(),
+              direcionamento_equipamento: draft.direcionamento,
+              previsao_liberacao_data: draft.previsaoData,
+              os_manutencao: draft.osManutencao.trim().toUpperCase(),
+            };
+          }
+
+          const savedFb = await saveOrdemMecanicoCampo(fbOrder);
+          if (acao === 'CHEGADA') await syncChegadaMecanicoComFrota({ ordem: savedFb });
+          if (acao === 'CONCLUIR') await syncConclusaoMecanicoComFrotaECco({ ordem: savedFb });
+
+          if (acao === 'CONCLUIR') {
+            setOrdensAtivas((prev) => prev.filter((x) => x.id !== savedFb.id));
+            setConcluidasHoje((prev) => [savedFb, ...prev]);
+            toast.success(`Atendimento de ${savedFb.placa} concluído e integrado à Frota!`);
+          } else {
+            setOrdensAtivas((prev) =>
+              sortOrdensFilaAtiva(prev.map((x) => (x.id === savedFb.id ? savedFb : x)))
+            );
+            toast.success('Atendimento atualizado!');
+          }
+          return;
+        } catch {
+          toast.error(data?.error || error?.message || 'Não foi possível registrar a ação.');
+          return;
+        }
       }
 
       const saved = data.ordem as OrdemMecanicoCampo;
@@ -419,7 +529,25 @@ export default function MecanicoCampoExterno() {
     }
   };
 
-  const proximaOrdem = useMemo(() => ordensAtivas[0] || null, [ordensAtivas]);
+  const mecanicosNaFila = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const o of ordensAtivas) {
+      const m = (o.mecanico_nome || '').trim();
+      if (m) map.set(m, (map.get(m) || 0) + 1);
+    }
+    return Array.from(map.entries()).map(([nome, qtd]) => ({ nome, qtd }));
+  }, [ordensAtivas]);
+
+  const ordensVisiveis = useMemo(() => {
+    if (filtroMecanicoFila === 'TODOS') return ordensAtivas;
+    return ordensAtivas.filter(
+      (o) =>
+        !o.mecanico_nome ||
+        o.mecanico_nome.trim().toUpperCase() === filtroMecanicoFila.trim().toUpperCase()
+    );
+  }, [ordensAtivas, filtroMecanicoFila]);
+
+  const proximaOrdem = useMemo(() => ordensVisiveis[0] || null, [ordensVisiveis]);
 
   if (loading && ordensAtivas.length === 0 && concluidasHoje.length === 0) {
     return (
@@ -489,18 +617,60 @@ export default function MecanicoCampoExterno() {
       </header>
 
       <main className="max-w-3xl mx-auto px-4 pt-4 space-y-4">
-        {/* Identificação do Mecânico */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs space-y-1.5">
-          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <UserCheck className="w-3.5 h-3.5 text-blue-600" />
-            Mecânico de Campo em Atendimento *
-          </label>
-          <Input
-            value={mecanicoNome}
-            onChange={(e) => handleMecanicoChange(e.target.value)}
-            placeholder="Digite seu nome"
-            className="h-9 text-xs font-semibold bg-slate-50/70"
-          />
+        {/* Identificação do Mecânico + Filtro Rápido por Mecânico */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs space-y-2.5">
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <UserCheck className="w-3.5 h-3.5 text-blue-600" />
+              Mecânico de Campo em Atendimento *
+            </label>
+            <Input
+              value={mecanicoNome}
+              onChange={(e) => handleMecanicoChange(e.target.value)}
+              placeholder="Digite seu nome"
+              className="h-9 text-xs font-semibold bg-slate-50/70"
+            />
+          </div>
+
+          {mecanicosNaFila.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
+              <span className="text-[10px] font-bold uppercase text-slate-400 mr-1">
+                Fila por Mecânico:
+              </span>
+              <button
+                type="button"
+                onClick={() => setFiltroMecanicoFila('TODOS')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                  filtroMecanicoFila === 'TODOS'
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                Todos ({ordensAtivas.length})
+              </button>
+              {mecanicosNaFila.map((m) => {
+                const active =
+                  filtroMecanicoFila.trim().toUpperCase() === m.nome.trim().toUpperCase();
+                return (
+                  <button
+                    key={m.nome}
+                    type="button"
+                    onClick={() => {
+                      setFiltroMecanicoFila(m.nome);
+                      handleMecanicoChange(m.nome);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                      active
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m.nome} ({m.qtd})
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Destaque da Próxima Máquina na Sequência */}
@@ -534,7 +704,7 @@ export default function MecanicoCampoExterno() {
         )}
 
         {/* Fila Ordenada de Equipamentos */}
-        {ordensAtivas.length === 0 ? (
+        {ordensVisiveis.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
             <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
             <h2 className="text-base font-bold text-slate-900">
@@ -547,7 +717,7 @@ export default function MecanicoCampoExterno() {
           </div>
         ) : (
           <div className="space-y-3.5">
-            {ordensAtivas.map((ordem, idx) => {
+            {ordensVisiveis.map((ordem, idx) => {
               const prioMeta =
                 PRIORIDADE_MECANICO_META[ordem.prioridade] || PRIORIDADE_MECANICO_META.NORMAL;
               const isNoEquip = ordem.status === 'NO_EQUIPAMENTO';

@@ -239,9 +239,79 @@ export const DIRECIONAMENTO_EQUIPAMENTO_META: Record<
 };
 
 export const FALLBACK_MECANICO_DOC_ID = 'mecanico_campo_v1';
+const LS_MECANICO_ORDENS_CACHE_KEY = 'busato_mecanico_campo_ordens_cache_v1';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function generateUuidV4(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(
+    16,
+    20
+  )}-${hex.slice(20)}`;
+}
+
+export function ensureValidUuid(id?: string | null): string {
+  if (id && UUID_REGEX.test(id.trim())) return id.trim();
+  return generateUuidV4();
+}
+
+export function toDbOrdemRow(o: OrdemMecanicoCampo): OrdemMecanicoCampo {
+  const nowIso = new Date().toISOString();
+  return {
+    id: ensureValidUuid(o.id),
+    codigo_os: String(o.codigo_os || 'MC-1001'),
+    data_referencia: String(o.data_referencia || getTodayIsoSp()),
+    equipamento_id: Number(o.equipamento_id) || 0,
+    placa: String(o.placa || ''),
+    te_tag: String(o.te_tag || ''),
+    tipo_equipamento: String(o.tipo_equipamento || ''),
+    modelo: String(o.modelo || ''),
+    setor: String(o.setor || 'MFE'),
+    prioridade: (o.prioridade || 'NORMAL') as PrioridadeMecanico,
+    sequencia: Math.max(1, Number(o.sequencia) || 1),
+    status: (o.status || 'NA_FILA') as StatusOrdemMecanico,
+    local_tipo: (o.local_tipo || 'AREA') as 'AREA' | 'BASE' | 'OFICINA_EXTERNA',
+    local_detalhe: String(o.local_detalhe || ''),
+    defeito_relatado: String(o.defeito_relatado || ''),
+    orientacao_gestor: String(o.orientacao_gestor || ''),
+    mecanico_id: String(o.mecanico_id || ''),
+    mecanico_nome: String(o.mecanico_nome || ''),
+    direcionado_por_nome: String(o.direcionado_por_nome || ''),
+    direcionado_em: o.direcionado_em || nowIso,
+    deslocamento_inicio_em: o.deslocamento_inicio_em || null,
+    chegada_equipamento_em: o.chegada_equipamento_em || null,
+    concluido_em: o.concluido_em || null,
+    diagnostico_mecanico: String(o.diagnostico_mecanico || ''),
+    servico_executado: String(o.servico_executado || ''),
+    pecas_utilizadas: String(o.pecas_utilizadas || ''),
+    direcionamento_equipamento: (o.direcionamento_equipamento || '') as
+      | DirecionamentoEquipamento
+      | '',
+    previsao_liberacao_data: String(o.previsao_liberacao_data || ''),
+    os_manutencao: String(o.os_manutencao || ''),
+    cco_registro_id: o.cco_registro_id != null ? Number(o.cco_registro_id) : null,
+    cco_parada_id: o.cco_parada_id != null ? Number(o.cco_parada_id) : null,
+    origem: String(o.origem || 'FROTA'),
+    created_at: o.created_at || nowIso,
+    updated_at: o.updated_at || nowIso,
+  };
+}
 
 export function getTodayIsoSp(): string {
   try {
@@ -376,10 +446,88 @@ async function writeFallbackDoc(
   return next;
 }
 
+function readLocalOrdensCache(): OrdemMecanicoCampo[] {
+  try {
+    const raw = localStorage.getItem(LS_MECANICO_ORDENS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as OrdemMecanicoCampo[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalOrdensCache(ordens: OrdemMecanicoCampo[]): void {
+  try {
+    localStorage.setItem(LS_MECANICO_ORDENS_CACHE_KEY, JSON.stringify(ordens.slice(0, 300)));
+  } catch {
+    // ignore
+  }
+}
+
+function mergeOrdensLists(
+  primary: OrdemMecanicoCampo[],
+  secondary: OrdemMecanicoCampo[]
+): OrdemMecanicoCampo[] {
+  const byKey = new Map<string, OrdemMecanicoCampo>();
+  for (const item of [...secondary, ...primary]) {
+    if (!item) continue;
+    const norm = toDbOrdemRow(item);
+    const k = norm.codigo_os || norm.id;
+    const prev = byKey.get(k);
+    if (!prev || String(norm.updated_at) >= String(prev.updated_at)) {
+      byKey.set(k, norm);
+    }
+  }
+  return Array.from(byKey.values()).sort((a, b) =>
+    String(b.created_at || '').localeCompare(String(a.created_at || ''))
+  );
+}
+
+export async function ensureFallbackOrdensSyncedToTable(): Promise<void> {
+  try {
+    const fb = await readFallbackDoc();
+    const local = readLocalOrdensCache();
+    const candidates = mergeOrdensLists(fb.ordens, local);
+    if (candidates.length === 0) return;
+
+    const { data: existingRows, error: selErr } = await db
+      .from('mecanico_campo_ordens')
+      .select('id, codigo_os');
+    if (selErr || !Array.isArray(existingRows)) return;
+
+    const existingIds = new Set(existingRows.map((r: { id: string }) => r.id));
+    const existingCodes = new Set(
+      existingRows.map((r: { codigo_os: string }) => String(r.codigo_os || '').toUpperCase())
+    );
+
+    const missing = candidates
+      .filter(
+        (o) =>
+          !existingIds.has(o.id) &&
+          !existingCodes.has(String(o.codigo_os || '').toUpperCase())
+      )
+      .map(toDbOrdemRow);
+
+    if (missing.length > 0) {
+      const { error: upErr } = await db.from('mecanico_campo_ordens').upsert(missing);
+      if (!upErr && fb.ordens.length > 0) {
+        await writeFallbackDoc((prev) => ({ ...prev, ordens: [] }));
+      }
+    }
+  } catch {
+    // ignore if unauthenticated or table not created yet
+  }
+}
+
 export async function loadOrdensMecanicoCampo(): Promise<{
   ordens: OrdemMecanicoCampo[];
   usingFallback: boolean;
 }> {
+  const fb = await readFallbackDoc();
+  const local = readLocalOrdensCache();
+  const fallbackMerged = mergeOrdensLists(fb.ordens, local);
+
   const { data, error } = await db
     .from('mecanico_campo_ordens')
     .select('*')
@@ -387,27 +535,34 @@ export async function loadOrdensMecanicoCampo(): Promise<{
     .limit(500);
 
   if (!error && Array.isArray(data)) {
-    let rows = data as OrdemMecanicoCampo[];
+    let rows = (data as OrdemMecanicoCampo[]).map(toDbOrdemRow);
 
-    // Se houver ordens criadas no fallback antes de rodar a migration SQL, importa-as uma única vez
-    const fb = await readFallbackDoc();
-    if (fb.ordens.length > 0) {
+    if (fallbackMerged.length > 0) {
       const existingIds = new Set(rows.map((r) => r.id));
-      const toMigrate = fb.ordens.filter((o) => o.id && !existingIds.has(o.id));
+      const existingCodes = new Set(rows.map((r) => String(r.codigo_os || '').toUpperCase()));
+      const toMigrate = fallbackMerged
+        .filter(
+          (o) =>
+            !existingIds.has(o.id) &&
+            !existingCodes.has(String(o.codigo_os || '').toUpperCase())
+        )
+        .map(toDbOrdemRow);
+
       if (toMigrate.length > 0) {
         const { error: migErr } = await db.from('mecanico_campo_ordens').upsert(toMigrate);
-        if (!migErr) {
-          rows = [...toMigrate, ...rows];
-          await writeFallbackDoc((prev) => ({ ...prev, ordens: [] }));
+        rows = mergeOrdensLists([...toMigrate, ...rows], []);
+        if (!migErr && fb.ordens.length > 0) {
+          await writeFallbackDoc((prev) => ({ ...prev, ordens: [] })).catch(() => {});
         }
       }
     }
 
+    writeLocalOrdensCache(rows);
     return { ordens: rows, usingFallback: false };
   }
 
-  const fb = await readFallbackDoc();
-  return { ordens: fb.ordens, usingFallback: true };
+  writeLocalOrdensCache(fallbackMerged);
+  return { ordens: fallbackMerged, usingFallback: true };
 }
 
 export function generateNextCodigoOs(existing: OrdemMecanicoCampo[]): string {
@@ -424,28 +579,42 @@ export function generateNextCodigoOs(existing: OrdemMecanicoCampo[]): string {
 
 export async function saveOrdemMecanicoCampo(
   ordem: OrdemMecanicoCampo,
-  usingFallback: boolean
+  _usingFallback?: boolean
 ): Promise<OrdemMecanicoCampo> {
-  const stamped: OrdemMecanicoCampo = {
+  const stamped = toDbOrdemRow({
     ...ordem,
     updated_at: new Date().toISOString(),
-  };
+  });
 
-  if (!usingFallback) {
-    const { data, error } = await db
-      .from('mecanico_campo_ordens')
-      .upsert(stamped)
-      .select('*')
-      .single();
-    if (!error && data) {
-      return data as OrdemMecanicoCampo;
-    }
+  // Atualiza cache local imediatamente
+  const localCurrent = readLocalOrdensCache();
+  const nextLocal = localCurrent.some((o) => o.id === stamped.id || o.codigo_os === stamped.codigo_os)
+    ? localCurrent.map((o) =>
+        o.id === stamped.id || o.codigo_os === stamped.codigo_os ? stamped : o
+      )
+    : [stamped, ...localCurrent];
+  writeLocalOrdensCache(nextLocal);
+
+  // Sempre tenta gravar primeiro na tabela oficial `mecanico_campo_ordens` (mesmo que antes estivesse em fallback)
+  const { data, error } = await db
+    .from('mecanico_campo_ordens')
+    .upsert(stamped)
+    .select('*')
+    .single();
+
+  if (!error && data) {
+    return toDbOrdemRow(data as OrdemMecanicoCampo);
   }
 
+  // Espelha também no documento fallback em busato_cadastros para resiliência total
   await writeFallbackDoc((prev) => {
-    const exists = prev.ordens.some((o) => o.id === stamped.id);
+    const exists = prev.ordens.some(
+      (o) => o.id === stamped.id || o.codigo_os === stamped.codigo_os
+    );
     const nextOrdens = exists
-      ? prev.ordens.map((o) => (o.id === stamped.id ? stamped : o))
+      ? prev.ordens.map((o) =>
+          o.id === stamped.id || o.codigo_os === stamped.codigo_os ? stamped : o
+        )
       : [stamped, ...prev.ordens];
     return { ...prev, ordens: nextOrdens };
   });
@@ -455,27 +624,41 @@ export async function saveOrdemMecanicoCampo(
 
 export async function saveBatchSequenciaOrdens(
   updates: Array<{ id: string; sequencia: number; prioridade?: PrioridadeMecanico }>,
-  usingFallback: boolean
+  _usingFallback?: boolean
 ): Promise<void> {
   const nowIso = new Date().toISOString();
+  const mapUpd = new Map(updates.map((u) => [u.id, u]));
 
-  if (!usingFallback) {
-    const results = await Promise.all(
-      updates.map((u) =>
-        db
-          .from('mecanico_campo_ordens')
-          .update({
-            sequencia: u.sequencia,
-            ...(u.prioridade ? { prioridade: u.prioridade } : {}),
-            updated_at: nowIso,
-          })
-          .eq('id', u.id)
-      )
+  const localCurrent = readLocalOrdensCache();
+  if (localCurrent.length > 0) {
+    writeLocalOrdensCache(
+      localCurrent.map((o) => {
+        const u = mapUpd.get(o.id);
+        if (!u) return o;
+        return {
+          ...o,
+          sequencia: u.sequencia,
+          ...(u.prioridade ? { prioridade: u.prioridade } : {}),
+          updated_at: nowIso,
+        };
+      })
     );
-    if (results.every((r) => !r.error)) return;
   }
 
-  const mapUpd = new Map(updates.map((u) => [u.id, u]));
+  const results = await Promise.all(
+    updates.map((u) =>
+      db
+        .from('mecanico_campo_ordens')
+        .update({
+          sequencia: u.sequencia,
+          ...(u.prioridade ? { prioridade: u.prioridade } : {}),
+          updated_at: nowIso,
+        })
+        .eq('id', u.id)
+    )
+  );
+  if (results.every((r) => !r.error)) return;
+
   await writeFallbackDoc((prev) => ({
     ...prev,
     ordens: prev.ordens.map((o) => {
@@ -493,16 +676,14 @@ export async function saveBatchSequenciaOrdens(
 
 export async function deleteOrdemMecanicoCampo(
   id: string,
-  usingFallback: boolean
+  _usingFallback?: boolean
 ): Promise<void> {
-  if (!usingFallback) {
-    const { error } = await db.from('mecanico_campo_ordens').delete().eq('id', id);
-    if (!error) return;
-  }
+  writeLocalOrdensCache(readLocalOrdensCache().filter((o) => o.id !== id));
+  await db.from('mecanico_campo_ordens').delete().eq('id', id);
   await writeFallbackDoc((prev) => ({
     ...prev,
     ordens: prev.ordens.filter((o) => o.id !== id),
-  }));
+  })).catch(() => {});
 }
 
 // ============================================================================
