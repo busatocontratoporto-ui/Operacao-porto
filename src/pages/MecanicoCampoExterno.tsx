@@ -1,25 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
+  Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   History,
   Loader2,
   MapPin,
   Navigation,
+  Package,
+  ParkingSquare,
+  Pencil,
   RefreshCw,
   Save,
   ShieldAlert,
+  Sparkles,
   UserCheck,
   Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import busatoGlobo from '@/assets/busato-globo.png';
 import { supabase } from '@/integrations/supabase/client';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
-import { Textarea } from '@/components/ui/textarea';
 import { normalizePlateKey } from '@/lib/equipamentos-service';
 import {
   DIRECIONAMENTO_EQUIPAMENTO_META,
@@ -58,22 +62,117 @@ interface OrderRepairDraft {
 
 const LS_MECANICO_NOME_KEY = 'busato_mecanico_campo_nome_v1';
 
-const DIRECIONAMENTO_LIST: DirecionamentoEquipamento[] = [
-  'LIBERADO_OPERACAO',
-  'LIBERADO_RESERVA',
-  'OPERACAO_COM_RESTRICAO',
-  'RECOLHER_OFICINA',
-  'AGUARDANDO_PECA',
-  'MANUTENCAO_EXTERNA',
-  'BLOQUEADO_SINISTRO',
+// Atalhos de 1 toque para o mecânico preencher rápido no celular sem precisar digitar tudo
+const QUICK_REPAIR_CHIPS: Array<{ label: string; text: string }> = [
+  { label: '🔧 Mangueira / Hidráulico', text: 'Reparo / troca de mangueira e conexão hidráulica' },
+  { label: '🛞 Pneu / Borracharia', text: 'Atendimento de borracharia / reparo ou troca de pneu' },
+  { label: '⚡ Elétrica / Partida', text: 'Reparo elétrico / bateria / sistema de partida' },
+  { label: '🛢️ Óleo / Vazamento', text: 'Sanado vazamento e completado nível de óleo/fluido' },
+  { label: '🔩 Reaperto / Ajuste', text: 'Reaperto mecânico e regulagem em campo' },
+  { label: '🌡️ Motor / Arrefecimento', text: 'Intervenção no motor / sistema de arrefecimento' },
+  { label: '🚿 Bomba / Implemento', text: 'Reparo na bomba / implemento operacional' },
+  { label: '🔍 Inspeção / Diagnóstico', text: 'Inspeção técnica e diagnóstico realizado em campo' },
 ];
+
+const QUICK_PARTS_CHIPS: string[] = [
+  'Mangueira Hidráulica',
+  'O-ring / Vedação',
+  'Óleo Hidráulico',
+  'Óleo Motor',
+  'Pneu / Câmara',
+  'Filtro',
+  'Fusível / Relé',
+  'Correia',
+];
+
+const PRIMARY_DESTINATIONS: Array<{
+  key: DirecionamentoEquipamento;
+  title: string;
+  subtitle: string;
+  activeClass: string;
+  iconBgClass: string;
+  submitLabel: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}> = [
+  {
+    key: 'LIBERADO_OPERACAO',
+    title: 'LIBERADO P/ OPERAR',
+    subtitle: 'Consertado! Volta a rodar agora na frente',
+    activeClass: 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-500/40',
+    iconBgClass: 'bg-emerald-600 text-white',
+    submitLabel: 'FINALIZAR E LIBERAR P/ OPERAR',
+    Icon: CheckCircle2,
+  },
+  {
+    key: 'LIBERADO_RESERVA',
+    title: 'LIBERADO P/ RESERVA',
+    subtitle: 'Pronto e disponível em stand-by no pátio',
+    activeClass: 'border-cyan-600 bg-cyan-50 text-cyan-950 ring-2 ring-cyan-500/40',
+    iconBgClass: 'bg-cyan-600 text-white',
+    submitLabel: 'FINALIZAR E DEIXAR EM RESERVA',
+    Icon: ParkingSquare,
+  },
+  {
+    key: 'RECOLHER_OFICINA',
+    title: 'RECOLHER P/ OFICINA',
+    subtitle: 'Não reparável em campo • Levar p/ Base',
+    activeClass: 'border-rose-600 bg-rose-50 text-rose-950 ring-2 ring-rose-500/40',
+    iconBgClass: 'bg-rose-600 text-white',
+    submitLabel: 'FINALIZAR • RECOLHER P/ OFICINA',
+    Icon: Building2,
+  },
+  {
+    key: 'AGUARDANDO_PECA',
+    title: 'AGUARDANDO PEÇA',
+    subtitle: 'Diagnóstico feito • Parado aguardando peça',
+    activeClass: 'border-amber-600 bg-amber-50 text-amber-950 ring-2 ring-amber-500/40',
+    iconBgClass: 'bg-amber-500 text-white',
+    submitLabel: 'FINALIZAR • AGUARDANDO PEÇA',
+    Icon: Package,
+  },
+];
+
+const EXTRA_DESTINATIONS: Array<{
+  key: DirecionamentoEquipamento;
+  title: string;
+  subtitle: string;
+  submitLabel: string;
+}> = [
+  {
+    key: 'OPERACAO_COM_RESTRICAO',
+    title: '⚠️ Liberado c/ Restrição',
+    subtitle: 'Roda agora, mas agendar parada na oficina',
+    submitLabel: 'FINALIZAR • LIBERADO C/ RESTRIÇÃO',
+  },
+  {
+    key: 'MANUTENCAO_EXTERNA',
+    title: '🏭 Oficina Externa / Terceiro',
+    subtitle: 'Encaminhar para reparo externo especializado',
+    submitLabel: 'FINALIZAR • OFICINA EXTERNA',
+  },
+  {
+    key: 'BLOQUEADO_SINISTRO',
+    title: '⛔ Manter Bloqueado / SSMA',
+    subtitle: 'Equipamento bloqueado por segurança / sinistro',
+    submitLabel: 'FINALIZAR • MANTER BLOQUEADO',
+  },
+];
+
+function addDaysIso(baseIso: string, days: number): string {
+  const [y, m, d] = baseIso.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+    dt.getDate()
+  ).padStart(2, '0')}`;
+}
 
 function buildDraftFromOrder(o: OrdemMecanicoCampo): OrderRepairDraft {
   return {
     diagnostico: o.diagnostico_mecanico || '',
     servicoExecutado: o.servico_executado || '',
     pecasUtilizadas: o.pecas_utilizadas || '',
-    direcionamento: (o.direcionamento_equipamento as DirecionamentoEquipamento) || 'LIBERADO_OPERACAO',
+    direcionamento:
+      (o.direcionamento_equipamento as DirecionamentoEquipamento) || 'LIBERADO_OPERACAO',
     previsaoData: o.previsao_liberacao_data || '',
     osManutencao: o.os_manutencao || '',
   };
@@ -101,7 +200,14 @@ export default function MecanicoCampoExterno() {
       return '';
     }
   });
+  const [editingName, setEditingName] = useState<boolean>(false);
   const [filtroMecanicoFila, setFiltroMecanicoFila] = useState<string>('TODOS');
+  const [mobileTab, setMobileTab] = useState<'FILA' | 'CONCLUIDOS'>('FILA');
+
+  // Controle de expansão dos cards secundários e campos opcionais para manter a tela limpa
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [showOptionalByOrder, setShowOptionalByOrder] = useState<Record<string, boolean>>({});
+  const [showExtraDestByOrder, setShowExtraDestByOrder] = useState<Record<string, boolean>>({});
 
   const loadContext = useCallback(async () => {
     if (!token) {
@@ -113,7 +219,6 @@ export default function MecanicoCampoExterno() {
 
     setLoading(true);
     try {
-      // Caso haja ordens salvas anteriormente no documento fallback / cache local, sincroniza para a tabela oficial
       await ensureFallbackOrdensSyncedToTable();
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -123,7 +228,6 @@ export default function MecanicoCampoExterno() {
       });
 
       if (error) {
-        // Fallback autenticado caso a migration SQL ainda não tenha sido rodada no Supabase
         try {
           const [{ ordens, usingFallback }, fbLinksRes] = await Promise.all([
             loadOrdensMecanicoCampo(),
@@ -134,7 +238,9 @@ export default function MecanicoCampoExterno() {
               .maybeSingle(),
           ]);
 
-          const fbLinks: MecanicoCampoExternalLink[] = Array.isArray(fbLinksRes?.data?.payload?.links)
+          const fbLinks: MecanicoCampoExternalLink[] = Array.isArray(
+            fbLinksRes?.data?.payload?.links
+          )
             ? fbLinksRes.data.payload.links
             : [];
           const matchedLink = fbLinks.find((l) => l.token === token);
@@ -152,7 +258,7 @@ export default function MecanicoCampoExterno() {
               }
             : {
                 id: 'direct',
-                titulo: 'Painel Mobile — Mecânico de Campo',
+                titulo: 'Mecânico de Campo',
                 mecanico_nome: '',
               };
 
@@ -183,8 +289,15 @@ export default function MecanicoCampoExterno() {
           setOrdensAtivas(ativas);
           setConcluidasHoje(concl);
 
-          if (!mecanicoNome && lMeta.mecanico_nome) {
-            setMecanicoNome(lMeta.mecanico_nome);
+          if (!mecanicoNome) {
+            if (lMeta.mecanico_nome) {
+              setMecanicoNome(lMeta.mecanico_nome);
+            } else {
+              const uniqueMecs = Array.from(
+                new Set(ativas.map((o) => (o.mecanico_nome || '').trim()).filter(Boolean))
+              );
+              if (uniqueMecs.length === 1) setMecanicoNome(uniqueMecs[0]);
+            }
           }
 
           setDrafts((prev) => {
@@ -224,7 +337,6 @@ export default function MecanicoCampoExterno() {
         ? data.concluidas_hoje
         : [];
 
-      // Complementa com eventuais ordens do fallback/cache local caso o navegador esteja autenticado
       try {
         const extra = await loadOrdensMecanicoCampo();
         if (extra.ordens.length > 0) {
@@ -237,9 +349,7 @@ export default function MecanicoCampoExterno() {
                 !o.mecanico_nome ||
                 o.mecanico_nome.trim().toUpperCase() === lInfo.mecanico_nome.trim().toUpperCase())
           );
-          if (missingAtivas.length > 0) {
-            ativas = [...ativas, ...missingAtivas];
-          }
+          if (missingAtivas.length > 0) ativas = [...ativas, ...missingAtivas];
 
           const today = getTodayIsoSp();
           const codesConcl = new Set(concl.map((o) => o.codigo_os || o.id));
@@ -249,12 +359,10 @@ export default function MecanicoCampoExterno() {
               (o.data_referencia === today || (o.concluido_em || '').slice(0, 10) === today) &&
               !codesConcl.has(o.codigo_os || o.id)
           );
-          if (missingConcl.length > 0) {
-            concl = [...missingConcl, ...concl];
-          }
+          if (missingConcl.length > 0) concl = [...missingConcl, ...concl];
         }
       } catch {
-        // acesso externo anônimo segue apenas com o retorno da RPC
+        // acesso anônimo segue apenas com a RPC
       }
 
       ativas = sortOrdensFilaAtiva(ativas);
@@ -268,9 +376,7 @@ export default function MecanicoCampoExterno() {
           const uniqueMecs = Array.from(
             new Set(ativas.map((o) => (o.mecanico_nome || '').trim()).filter(Boolean))
           );
-          if (uniqueMecs.length === 1) {
-            setMecanicoNome(uniqueMecs[0]);
-          }
+          if (uniqueMecs.length === 1) setMecanicoNome(uniqueMecs[0]);
         }
       }
 
@@ -291,7 +397,6 @@ export default function MecanicoCampoExterno() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  // Atualização Realtime automática quando o gestor altera prioridade, sequência ou cria novo chamado
   useEffect(() => {
     if (!token || !valid) return;
     const channel = supabase
@@ -299,9 +404,7 @@ export default function MecanicoCampoExterno() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'mecanico_campo_ordens' },
-        () => {
-          loadContext();
-        }
+        () => loadContext()
       )
       .on(
         'postgres_changes',
@@ -311,9 +414,7 @@ export default function MecanicoCampoExterno() {
           table: 'busato_cadastros',
           filter: `id=eq.${FALLBACK_MECANICO_DOC_ID}`,
         },
-        () => {
-          loadContext();
-        }
+        () => loadContext()
       )
       .subscribe();
 
@@ -334,8 +435,38 @@ export default function MecanicoCampoExterno() {
   const updateDraft = (id: string, patch: Partial<OrderRepairDraft>) => {
     setDrafts((prev) => ({
       ...prev,
-      [id]: { ...(prev[id] || { diagnostico: '', servicoExecutado: '', pecasUtilizadas: '', direcionamento: 'LIBERADO_OPERACAO', previsaoData: '', osManutencao: '' }), ...patch },
+      [id]: {
+        ...(prev[id] || {
+          diagnostico: '',
+          servicoExecutado: '',
+          pecasUtilizadas: '',
+          direcionamento: 'LIBERADO_OPERACAO',
+          previsaoData: '',
+          osManutencao: '',
+        }),
+        ...patch,
+      },
     }));
+  };
+
+  const handleQuickRepairChip = (orderId: string, chipText: string) => {
+    const cur = drafts[orderId]?.servicoExecutado?.trim() || '';
+    if (!cur) {
+      updateDraft(orderId, { servicoExecutado: chipText });
+      return;
+    }
+    if (cur.toUpperCase().includes(chipText.toUpperCase())) return;
+    updateDraft(orderId, { servicoExecutado: `${cur}; ${chipText}` });
+  };
+
+  const handleQuickPartChip = (orderId: string, partName: string) => {
+    const cur = drafts[orderId]?.pecasUtilizadas?.trim() || '';
+    if (!cur) {
+      updateDraft(orderId, { pecasUtilizadas: partName });
+      return;
+    }
+    if (cur.toUpperCase().includes(partName.toUpperCase())) return;
+    updateDraft(orderId, { pecasUtilizadas: `${cur}, ${partName}` });
   };
 
   const executeAction = async (
@@ -344,7 +475,8 @@ export default function MecanicoCampoExterno() {
   ) => {
     const mec = mecanicoNome.trim() || ordem.mecanico_nome || linkInfo?.mecanico_nome || '';
     if (!mec) {
-      toast.error('Informe seu nome no topo da tela antes de registrar o atendimento.');
+      setEditingName(true);
+      toast.error('Digite ou toque no seu nome no topo antes de iniciar.');
       return;
     }
 
@@ -352,11 +484,13 @@ export default function MecanicoCampoExterno() {
 
     if (acao === 'CONCLUIR') {
       if (!draft.servicoExecutado.trim()) {
-        toast.error(`Informe o que você consertou / executou no equipamento ${ordem.placa}.`);
+        toast.error(
+          `Toque em uma opção rápida ou descreva o que foi feito na máquina ${ordem.placa}.`
+        );
         return;
       }
       if (!draft.direcionamento) {
-        toast.error(`Selecione o direcionamento para o equipamento ${ordem.placa}.`);
+        toast.error(`Escolha o destino da máquina ${ordem.placa}.`);
         return;
       }
     }
@@ -369,10 +503,30 @@ export default function MecanicoCampoExterno() {
         // ignore
       }
 
-      if (usingAuthFallback) {
+      const applyLocalSuccess = (saved: OrdemMecanicoCampo) => {
+        if (acao === 'CONCLUIR') {
+          setOrdensAtivas((prev) => prev.filter((x) => x.id !== saved.id));
+          setConcluidasHoje((prev) => [saved, ...prev]);
+          setExpandedOrderId(null);
+          toast.success(`✅ ${saved.placa} finalizado e atualizado na Frota!`);
+        } else {
+          setOrdensAtivas((prev) =>
+            sortOrdensFilaAtiva(prev.map((x) => (x.id === saved.id ? saved : x)))
+          );
+          if (acao === 'CHEGADA') setExpandedOrderId(saved.id);
+          toast.success(
+            acao === 'CHEGADA'
+              ? `📍 Chegada registrada em ${saved.placa}!`
+              : acao === 'DESLOCAMENTO'
+              ? `🚗 Em deslocamento para ${saved.placa}!`
+              : '💾 Rascunho salvo!'
+          );
+        }
+      };
+
+      const runDirectSave = async () => {
         const nowIso = new Date().toISOString();
         let updated: OrdemMecanicoCampo = { ...ordem, mecanico_nome: mec, updated_at: nowIso };
-
         if (acao === 'DESLOCAMENTO') {
           updated = {
             ...updated,
@@ -411,32 +565,16 @@ export default function MecanicoCampoExterno() {
         }
 
         const saved = await saveOrdemMecanicoCampo(updated, usingFallbackTable);
-        if (acao === 'CHEGADA') {
-          await syncChegadaMecanicoComFrota({ ordem: saved });
-        } else if (acao === 'CONCLUIR') {
-          await syncConclusaoMecanicoComFrotaECco({ ordem: saved });
-        }
+        if (acao === 'CHEGADA') await syncChegadaMecanicoComFrota({ ordem: saved });
+        if (acao === 'CONCLUIR') await syncConclusaoMecanicoComFrotaECco({ ordem: saved });
+        applyLocalSuccess(saved);
+      };
 
-        if (acao === 'CONCLUIR') {
-          setOrdensAtivas((prev) => prev.filter((x) => x.id !== saved.id));
-          setConcluidasHoje((prev) => [saved, ...prev]);
-          toast.success(`Atendimento de ${saved.placa} concluído e sincronizado com a Frota!`);
-        } else {
-          setOrdensAtivas((prev) =>
-            sortOrdensFilaAtiva(prev.map((x) => (x.id === saved.id ? saved : x)))
-          );
-          toast.success(
-            acao === 'CHEGADA'
-              ? `Chegada no equipamento ${saved.placa} registrada!`
-              : acao === 'DESLOCAMENTO'
-              ? `Deslocamento para ${saved.placa} iniciado!`
-              : 'Progresso salvo!'
-          );
-        }
+      if (usingAuthFallback) {
+        await runDirectSave();
         return;
       }
 
-      // RPC SECURITY DEFINER (acesso mobile externo sem login)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const db = supabase as any;
       const { data, error } = await db.rpc('submit_external_mecanico_campo_action', {
@@ -453,53 +591,8 @@ export default function MecanicoCampoExterno() {
       });
 
       if (error || !data?.ok) {
-        // Tenta fallback direto caso a ordem ainda estivesse apenas no documento auxiliar
         try {
-          const nowIso = new Date().toISOString();
-          let fbOrder: OrdemMecanicoCampo = { ...ordem, mecanico_nome: mec, updated_at: nowIso };
-          if (acao === 'DESLOCAMENTO') {
-            fbOrder = { ...fbOrder, status: 'EM_DESLOCAMENTO', deslocamento_inicio_em: ordem.deslocamento_inicio_em || nowIso };
-          } else if (acao === 'CHEGADA') {
-            fbOrder = { ...fbOrder, status: 'NO_EQUIPAMENTO', chegada_equipamento_em: ordem.chegada_equipamento_em || nowIso };
-          } else if (acao === 'PROGRESSO') {
-            fbOrder = {
-              ...fbOrder,
-              diagnostico_mecanico: draft.diagnostico.trim(),
-              servico_executado: draft.servicoExecutado.trim(),
-              pecas_utilizadas: draft.pecasUtilizadas.trim(),
-              direcionamento_equipamento: draft.direcionamento,
-              previsao_liberacao_data: draft.previsaoData,
-              os_manutencao: draft.osManutencao.trim().toUpperCase(),
-            };
-          } else if (acao === 'CONCLUIR') {
-            fbOrder = {
-              ...fbOrder,
-              status: 'CONCLUIDO',
-              chegada_equipamento_em: ordem.chegada_equipamento_em || nowIso,
-              concluido_em: nowIso,
-              diagnostico_mecanico: draft.diagnostico.trim(),
-              servico_executado: draft.servicoExecutado.trim(),
-              pecas_utilizadas: draft.pecasUtilizadas.trim(),
-              direcionamento_equipamento: draft.direcionamento,
-              previsao_liberacao_data: draft.previsaoData,
-              os_manutencao: draft.osManutencao.trim().toUpperCase(),
-            };
-          }
-
-          const savedFb = await saveOrdemMecanicoCampo(fbOrder);
-          if (acao === 'CHEGADA') await syncChegadaMecanicoComFrota({ ordem: savedFb });
-          if (acao === 'CONCLUIR') await syncConclusaoMecanicoComFrotaECco({ ordem: savedFb });
-
-          if (acao === 'CONCLUIR') {
-            setOrdensAtivas((prev) => prev.filter((x) => x.id !== savedFb.id));
-            setConcluidasHoje((prev) => [savedFb, ...prev]);
-            toast.success(`Atendimento de ${savedFb.placa} concluído e integrado à Frota!`);
-          } else {
-            setOrdensAtivas((prev) =>
-              sortOrdensFilaAtiva(prev.map((x) => (x.id === savedFb.id ? savedFb : x)))
-            );
-            toast.success('Atendimento atualizado!');
-          }
+          await runDirectSave();
           return;
         } catch {
           toast.error(data?.error || error?.message || 'Não foi possível registrar a ação.');
@@ -507,23 +600,7 @@ export default function MecanicoCampoExterno() {
         }
       }
 
-      const saved = data.ordem as OrdemMecanicoCampo;
-      if (acao === 'CONCLUIR') {
-        setOrdensAtivas((prev) => prev.filter((x) => x.id !== saved.id));
-        setConcluidasHoje((prev) => [saved, ...prev]);
-        toast.success(`Atendimento de ${saved.placa} concluído e integrado à Frota e CCO!`);
-      } else {
-        setOrdensAtivas((prev) =>
-          sortOrdensFilaAtiva(prev.map((x) => (x.id === saved.id ? saved : x)))
-        );
-        toast.success(
-          acao === 'CHEGADA'
-            ? `Chegada registrada no equipamento ${saved.placa}!`
-            : acao === 'DESLOCAMENTO'
-            ? `Deslocamento para ${saved.placa} registrado!`
-            : 'Apontamento salvo!'
-        );
-      }
+      applyLocalSuccess(data.ordem as OrdemMecanicoCampo);
     } finally {
       setBusyId(null);
     }
@@ -547,106 +624,130 @@ export default function MecanicoCampoExterno() {
     );
   }, [ordensAtivas, filtroMecanicoFila]);
 
-  const proximaOrdem = useMemo(() => ordensVisiveis[0] || null, [ordensVisiveis]);
+  const todayIso = useMemo(() => getTodayIsoSp(), []);
 
   if (loading && ordensAtivas.length === 0 && concluidasHoje.length === 0) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-        <p className="text-sm font-medium text-slate-600">
-          Carregando sua fila de atendimento...
-        </p>
+      <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-center p-6 gap-3">
+        <Loader2 className="w-10 h-10 animate-spin text-blue-600" />
+        <p className="text-base font-bold text-slate-700">Carregando atendimentos...</p>
       </div>
     );
   }
 
   if (!valid) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-6 text-center space-y-3">
-          <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
-            <ShieldAlert className="w-6 h-6" />
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 shadow-sm p-6 text-center space-y-3">
+          <div className="w-14 h-14 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-7 h-7" />
           </div>
-          <h1 className="text-lg font-bold text-slate-900">Link Indisponível</h1>
-          <p className="text-xs text-slate-600 leading-relaxed">{invalidReason}</p>
+          <h1 className="text-lg font-extrabold text-slate-900">Link Indisponível</h1>
+          <p className="text-sm text-slate-600 leading-relaxed">{invalidReason}</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-14">
-      {/* Topbar Mobile-First */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
-        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+    <div className="min-h-screen bg-slate-100 text-slate-900 pb-16 select-none">
+      {/* Cabeçalho Mobile Limpo com Botão Grande de Atualizar */}
+      <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
+        <div className="max-w-xl mx-auto px-3.5 py-3 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src={busatoGlobo}
               alt="Busato"
-              className="w-9 h-9 rounded-xl object-contain bg-slate-100 p-1 border border-slate-200 shrink-0"
+              className="w-10 h-10 rounded-xl object-contain bg-white p-1 shrink-0"
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h1 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                  {linkInfo?.titulo || 'Mecânico de Campo — Frota Porto'}
-                </h1>
-                <Badge
-                  variant="outline"
-                  className="text-[10px] border-blue-200 bg-blue-50 text-blue-700 font-bold"
-                >
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-base font-extrabold truncate">Mecânico de Campo</h1>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   AO VIVO
-                </Badge>
+                </span>
               </div>
-              <p className="text-[11px] text-slate-500">
-                {ordensAtivas.length} demanda(s) na fila • {concluidasHoje.length} concluída(s) hoje
+              <p className="text-xs text-slate-300 truncate">
+                {mecanicoNome ? `👨‍🔧 ${mecanicoNome}` : linkInfo?.titulo || 'Frota Porto'}
               </p>
             </div>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 text-xs shrink-0"
+          <button
+            type="button"
             onClick={loadContext}
             disabled={loading}
+            className="h-11 px-3.5 rounded-xl bg-white/10 hover:bg-white/15 active:scale-95 border border-white/15 text-xs font-bold flex items-center gap-1.5 shrink-0 transition-transform"
           >
-            <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Atualizar
-          </Button>
+          </button>
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 pt-4 space-y-4">
-        {/* Identificação do Mecânico + Filtro Rápido por Mecânico */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs space-y-2.5">
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-              <UserCheck className="w-3.5 h-3.5 text-blue-600" />
-              Mecânico de Campo em Atendimento *
-            </label>
-            <Input
-              value={mecanicoNome}
-              onChange={(e) => handleMecanicoChange(e.target.value)}
-              placeholder="Digite seu nome"
-              className="h-9 text-xs font-semibold bg-slate-50/70"
-            />
-          </div>
+      <main className="max-w-xl mx-auto px-3.5 pt-3.5 space-y-3.5">
+        {/* Identificação Compacta e Toque Rápido de Mecânico */}
+        <div className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-xs space-y-2.5">
+          {!mecanicoNome || editingName ? (
+            <div className="space-y-2">
+              <label className="text-xs font-extrabold uppercase tracking-wide text-slate-600 flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4 text-blue-600" />
+                Qual seu nome?
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={mecanicoNome}
+                  onChange={(e) => handleMecanicoChange(e.target.value)}
+                  placeholder="Digite seu nome..."
+                  className="flex-1 h-12 rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+                {mecanicoNome.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingName(false)}
+                    className="h-12 px-4 rounded-xl bg-blue-600 text-white text-sm font-extrabold active:scale-95"
+                  >
+                    OK
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+                  <UserCheck className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">Em Atendimento</p>
+                  <p className="text-sm font-extrabold text-slate-900 truncate">{mecanicoNome}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingName(true)}
+                className="h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-600 flex items-center gap-1 active:scale-95"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Trocar
+              </button>
+            </div>
+          )}
 
           {mecanicosNaFila.length > 0 && (
-            <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
-              <span className="text-[10px] font-bold uppercase text-slate-400 mr-1">
-                Fila por Mecânico:
-              </span>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-1 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setFiltroMecanicoFila('TODOS')}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                className={`h-10 px-3.5 rounded-xl text-xs font-extrabold border whitespace-nowrap transition-all active:scale-95 ${
                   filtroMecanicoFila === 'TODOS'
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
                 }`}
               >
-                Todos ({ordensAtivas.length})
+                Toda Fila ({ordensAtivas.length})
               </button>
               {mecanicosNaFila.map((m) => {
                 const active =
@@ -658,11 +759,12 @@ export default function MecanicoCampoExterno() {
                     onClick={() => {
                       setFiltroMecanicoFila(m.nome);
                       handleMecanicoChange(m.nome);
+                      setEditingName(false);
                     }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                    className={`h-10 px-3.5 rounded-xl text-xs font-extrabold border whitespace-nowrap transition-all active:scale-95 ${
                       active
-                        ? 'bg-blue-600 text-white border-blue-600'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                        : 'bg-slate-100 text-slate-700 border-slate-200'
                     }`}
                   >
                     {m.nome} ({m.qtd})
@@ -673,46 +775,93 @@ export default function MecanicoCampoExterno() {
           )}
         </div>
 
-        {/* Destaque da Próxima Máquina na Sequência */}
-        {proximaOrdem && (
-          <div
-            className={`rounded-2xl p-3.5 border flex items-center justify-between gap-3 ${
-              proximaOrdem.status === 'NO_EQUIPAMENTO'
-                ? 'bg-emerald-600 text-white border-emerald-700'
-                : 'bg-slate-900 text-white border-slate-800'
+        {/* Abas Grandes p/ Polegar: Fila vs Concluídos Hoje */}
+        <div className="grid grid-cols-2 gap-2 bg-slate-200/80 p-1 rounded-2xl">
+          <button
+            type="button"
+            onClick={() => setMobileTab('FILA')}
+            className={`h-11 rounded-xl text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all ${
+              mobileTab === 'FILA'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600'
             }`}
           >
-            <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-wider opacity-85">
-                {proximaOrdem.status === 'NO_EQUIPAMENTO'
-                  ? '🔧 EM ATENDIMENTO NO EQUIPAMENTO AGORA'
-                  : `👉 ATENDER AGORA (${proximaOrdem.sequencia}º DA SEQUÊNCIA)`}
+            <Wrench className="w-4 h-4 text-blue-600" />
+            Para Atender ({ordensVisiveis.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileTab('CONCLUIDOS')}
+            className={`h-11 rounded-xl text-sm font-extrabold flex items-center justify-center gap-1.5 transition-all ${
+              mobileTab === 'CONCLUIDOS'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            Feitos Hoje ({concluidasHoje.length})
+          </button>
+        </div>
+
+        {mobileTab === 'CONCLUIDOS' ? (
+          concluidasHoje.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-slate-200 p-8 text-center space-y-2">
+              <History className="w-10 h-10 text-slate-300 mx-auto" />
+              <p className="text-base font-extrabold text-slate-800">
+                Nenhum atendimento finalizado hoje
               </p>
-              <p className="text-sm sm:text-base font-extrabold truncate mt-0.5">
-                {proximaOrdem.placa} — {proximaOrdem.tipo_equipamento}
-              </p>
-              <p className="text-xs opacity-90 truncate">
-                📍 {proximaOrdem.local_tipo}
-                {proximaOrdem.local_detalhe ? ` • ${proximaOrdem.local_detalhe}` : ''} —{' '}
-                {proximaOrdem.defeito_relatado}
+              <p className="text-sm text-slate-500">
+                Os equipamentos que você concluir aparecerão aqui.
               </p>
             </div>
-            <span className="px-2.5 py-1 rounded-xl bg-white/15 text-xs font-extrabold shrink-0">
-              {PRIORIDADE_MECANICO_META[proximaOrdem.prioridade]?.shortLabel}
-            </span>
-          </div>
-        )}
-
-        {/* Fila Ordenada de Equipamentos */}
-        {ordensVisiveis.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
-            <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
-            <h2 className="text-base font-bold text-slate-900">
-              Fila em dia! Nenhuma demanda pendente.
+          ) : (
+            <div className="space-y-2.5">
+              {concluidasHoje.map((c) => {
+                const dMeta = c.direcionamento_equipamento
+                  ? DIRECIONAMENTO_EQUIPAMENTO_META[c.direcionamento_equipamento]
+                  : null;
+                return (
+                  <div
+                    key={c.id}
+                    className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono text-sm font-black">
+                          {c.placa}
+                        </span>
+                        <span className="text-sm font-bold text-slate-700">
+                          {c.tipo_equipamento}
+                        </span>
+                      </div>
+                      <span className="text-xs font-bold text-slate-400">
+                        {formatIsoDateTimeShortBr(c.concluido_em).slice(-5)}
+                      </span>
+                    </div>
+                    <p className="text-sm text-slate-800">
+                      <strong>Feito:</strong> {c.servico_executado}
+                    </p>
+                    {dMeta && (
+                      <span
+                        className={`inline-block px-3 py-1 rounded-xl text-xs font-extrabold border ${dMeta.badgeClass}`}
+                      >
+                        {dMeta.label}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : ordensVisiveis.length === 0 ? (
+          <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center space-y-2.5 shadow-xs">
+            <CheckCircle2 className="w-14 h-14 text-emerald-500 mx-auto" />
+            <h2 className="text-lg font-extrabold text-slate-900">
+              Tudo em dia! Sem chamados na fila.
             </h2>
-            <p className="text-xs text-slate-500">
-              Assim que a Gestão de Frotas direcionar um novo equipamento, ele aparecerá aqui na
-              sequência de atendimento.
+            <p className="text-sm text-slate-500 leading-relaxed">
+              Quando a Gestão de Frotas direcionar um equipamento, ele aparecerá aqui na ordem de
+              atendimento.
             </p>
           </div>
         ) : (
@@ -723,6 +872,8 @@ export default function MecanicoCampoExterno() {
               const isNoEquip = ordem.status === 'NO_EQUIPAMENTO';
               const isDesloc = ordem.status === 'EM_DESLOCAMENTO';
               const isBusy = busyId === ordem.id;
+              const isPrimaryCard = idx === 0 || isNoEquip || expandedOrderId === ordem.id;
+
               const draft = drafts[ordem.id] || buildDraftFromOrder(ordem);
               const selectedDirMeta = draft.direcionamento
                 ? DIRECIONAMENTO_EQUIPAMENTO_META[draft.direcionamento]
@@ -735,258 +886,494 @@ export default function MecanicoCampoExterno() {
                 ? diffMinutesIso(ordem.chegada_equipamento_em, null)
                 : null;
 
+              const showOptional =
+                showOptionalByOrder[ordem.id] ||
+                Boolean(draft.pecasUtilizadas) ||
+                Boolean(draft.diagnostico);
+
+              const isExtraSelected = EXTRA_DESTINATIONS.some(
+                (e) => e.key === draft.direcionamento
+              );
+              const showExtraDest = showExtraDestByOrder[ordem.id] || isExtraSelected;
+
+              const submitBtnText =
+                PRIMARY_DESTINATIONS.find((d) => d.key === draft.direcionamento)?.submitLabel ||
+                EXTRA_DESTINATIONS.find((d) => d.key === draft.direcionamento)?.submitLabel ||
+                'FINALIZAR ATENDIMENTO';
+
               return (
                 <div
                   key={ordem.id}
-                  className={`bg-white rounded-2xl border shadow-xs overflow-hidden ${
+                  className={`bg-white rounded-3xl border-2 shadow-sm overflow-hidden transition-all ${
                     isNoEquip
-                      ? 'border-emerald-400 ring-2 ring-emerald-200'
-                      : ordem.prioridade === 'URGENTE'
-                      ? 'border-rose-300'
+                      ? 'border-emerald-500 ring-2 ring-emerald-200'
+                      : idx === 0
+                      ? 'border-blue-600'
                       : 'border-slate-200'
                   }`}
                 >
-                  {/* Cabeçalho do Chamado com Sequência e Prioridade */}
-                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        className={`px-2.5 py-1 rounded-xl text-xs font-extrabold ${
+                  {/* Faixa de Topo se for o #1 da vez ou Em Reparo */}
+                  {(isNoEquip || idx === 0) && (
+                    <div
+                      className={`px-4 py-2 text-xs font-black uppercase tracking-wider flex items-center justify-between ${
+                        isNoEquip ? 'bg-emerald-600 text-white' : 'bg-blue-600 text-white'
+                      }`}
+                    >
+                      <span>
+                        {isNoEquip
+                          ? '🔧 EM CONSERTO AGORA'
+                          : `👉 ATENDER AGORA (${ordem.sequencia || 1}º DA FILA)`}
+                      </span>
+                      <span>{ordem.codigo_os}</span>
+                    </div>
+                  )}
+
+                  {/* Identificação Grande da Máquina */}
+                  <div
+                    role={!isPrimaryCard ? 'button' : undefined}
+                    onClick={() => {
+                      if (!isPrimaryCard) setExpandedOrderId(ordem.id);
+                    }}
+                    className="p-4 flex items-center justify-between gap-3 bg-slate-50/70 border-b border-slate-100"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-12 h-12 rounded-2xl flex flex-col items-center justify-center font-black shrink-0 ${
                           isNoEquip
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-blue-600 text-white'
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                            : 'bg-slate-900 text-white'
                         }`}
                       >
-                        {ordem.sequencia || idx + 1}º DA FILA
-                      </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-mono text-xs font-bold">
-                        {ordem.placa}
-                      </span>
-                      {ordem.te_tag &&
-                        normalizePlateKey(ordem.te_tag) !== normalizePlateKey(ordem.placa) && (
-                          <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-mono text-[11px] font-semibold">
-                            {ordem.te_tag}
+                        <span className="text-base leading-none">{ordem.sequencia || idx + 1}º</span>
+                        <span className="text-[9px] font-bold opacity-75">FILA</span>
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xl font-black tracking-tight text-slate-900 font-mono">
+                            {ordem.placa}
                           </span>
-                        )}
-                      <span className="text-xs font-bold text-slate-800">
-                        {ordem.tipo_equipamento}
-                      </span>
+                          {ordem.te_tag &&
+                            normalizePlateKey(ordem.te_tag) !== normalizePlateKey(ordem.placa) && (
+                              <span className="px-2 py-0.5 rounded-lg bg-slate-200 text-slate-800 font-mono text-xs font-bold">
+                                {ordem.te_tag}
+                              </span>
+                            )}
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold border ${prioMeta.badgeClass}`}
+                          >
+                            {prioMeta.shortLabel}
+                          </span>
+                        </div>
+                        <p className="text-sm font-bold text-slate-600 truncate">
+                          {ordem.tipo_equipamento} • Setor {ordem.setor}
+                        </p>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${prioMeta.badgeClass}`}
+                    {!isPrimaryCard && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setExpandedOrderId(ordem.id);
+                        }}
+                        className="h-10 px-3 rounded-xl bg-slate-200/80 text-slate-800 text-xs font-extrabold shrink-0"
                       >
-                        {prioMeta.shortLabel}
-                      </span>
-                      <span className="text-[11px] font-mono text-slate-400">
-                        {ordem.codigo_os}
-                      </span>
-                    </div>
+                        Abrir
+                      </button>
+                    )}
                   </div>
 
-                  {/* Detalhes da Demanda */}
-                  <div className="p-4 space-y-3">
-                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-1.5 text-xs">
-                      <div className="flex items-center gap-1.5 text-slate-700 font-semibold">
-                        <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                        <span>
-                          Local: <strong>{ordem.local_tipo}</strong>
-                          {ordem.local_detalhe ? ` — ${ordem.local_detalhe}` : ''} ({ordem.setor})
-                        </span>
+                  {/* Resumo Direto: ONDE ESTÁ + QUAL O PROBLEMA */}
+                  <div className="p-4 space-y-3.5">
+                    <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+                      <div className="flex items-start gap-2.5">
+                        <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 mt-0.5">
+                          <MapPin className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-extrabold uppercase text-slate-400">
+                            Onde está o equipamento
+                          </p>
+                          <p className="text-base font-extrabold text-slate-900 leading-snug">
+                            {ordem.local_tipo}
+                            {ordem.local_detalhe ? ` — ${ordem.local_detalhe}` : ''}
+                          </p>
+                        </div>
                       </div>
-                      <div className="text-slate-900">
-                        <span className="font-bold text-rose-700">Defeito Relatado: </span>
-                        <span className="font-medium">{ordem.defeito_relatado}</span>
+
+                      <div className="flex items-start gap-2.5 pt-2 border-t border-slate-200/70">
+                        <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0 mt-0.5">
+                          <AlertTriangle className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-extrabold uppercase text-rose-600">
+                            Problema / Demanda
+                          </p>
+                          <p className="text-base font-bold text-slate-900 leading-snug">
+                            {ordem.defeito_relatado}
+                          </p>
+                        </div>
                       </div>
+
                       {ordem.orientacao_gestor && (
-                        <div className="text-slate-600">
-                          <span className="font-bold">Orientação: </span>
-                          {ordem.orientacao_gestor}
+                        <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-sm text-amber-950">
+                          <strong>Orientação:</strong> {ordem.orientacao_gestor}
                         </div>
                       )}
-                      <div className="text-[11px] text-slate-400 pt-0.5">
-                        Direcionado por <strong>{ordem.direcionado_por_nome || 'Frota'}</strong> em{' '}
-                        {formatIsoDateTimeShortBr(ordem.direcionado_em)}
-                      </div>
                     </div>
 
-                    {/* Etapa 1: Botões de Deslocamento e Chegada no Equipamento */}
-                    {!isNoEquip ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {!isDesloc ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="h-10 text-xs font-semibold"
-                            disabled={isBusy}
-                            onClick={() => executeAction(ordem, 'DESLOCAMENTO')}
-                          >
-                            <Navigation className="w-4 h-4 mr-1.5 text-sky-600" />
-                            Iniciar Deslocamento
-                          </Button>
-                        ) : (
-                          <div className="h-10 rounded-xl bg-sky-50 border border-sky-200 px-3 flex items-center gap-2 text-xs font-semibold text-sky-800">
-                            <Navigation className="w-4 h-4 text-sky-600 shrink-0" />
-                            Em rota desde {formatIsoDateTimeShortBr(ordem.deslocamento_inicio_em)}
-                          </div>
-                        )}
-
-                        <Button
+                    {/* Se for um card secundário da fila (2º, 3º...), recolhe botões pesados até tocar em Abrir */}
+                    {!isPrimaryCard ? (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedOrderId(ordem.id)}
+                        className="w-full h-12 rounded-2xl border-2 border-slate-200 bg-slate-50 text-sm font-extrabold text-slate-700 flex items-center justify-center gap-2 active:scale-[0.99]"
+                      >
+                        <ChevronDown className="w-4 h-4" />
+                        Atender este Equipamento
+                      </button>
+                    ) : !isNoEquip ? (
+                      /* ETAPA 1: BOTÕES GRANDES DE CHEGADA E DESLOCAMENTO */
+                      <div className="space-y-2.5 pt-1">
+                        <button
                           type="button"
-                          className="h-10 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white"
                           disabled={isBusy}
                           onClick={() => executeAction(ordem, 'CHEGADA')}
+                          className="w-full h-16 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white shadow-md px-4 flex items-center justify-center gap-3 transition-all disabled:opacity-60"
                         >
                           {isBusy ? (
-                            <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                            <Loader2 className="w-6 h-6 animate-spin" />
                           ) : (
-                            <MapPin className="w-4 h-4 mr-1.5" />
+                            <MapPin className="w-6 h-6 shrink-0" />
                           )}
-                          Cheguei no Equipamento
-                        </Button>
+                          <div className="text-left">
+                            <p className="text-base font-black leading-tight">
+                              CHEGUEI NO EQUIPAMENTO
+                            </p>
+                            <p className="text-xs font-medium text-emerald-100">
+                              Toque aqui ao encostar na máquina
+                            </p>
+                          </div>
+                        </button>
+
+                        {!isDesloc ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => executeAction(ordem, 'DESLOCAMENTO')}
+                            className="w-full h-12 rounded-2xl border-2 border-sky-200 bg-sky-50 hover:bg-sky-100 active:scale-[0.98] text-sky-900 text-sm font-extrabold flex items-center justify-center gap-2 transition-all disabled:opacity-60"
+                          >
+                            <Navigation className="w-4 h-4 text-sky-600" />
+                            ESTOU INDO P/ O EQUIPAMENTO
+                          </button>
+                        ) : (
+                          <div className="h-12 rounded-2xl bg-sky-50 border border-sky-200 px-4 flex items-center justify-center gap-2 text-sm font-extrabold text-sky-800">
+                            <Navigation className="w-4 h-4 text-sky-600 shrink-0" />
+                            Em deslocamento desde{' '}
+                            {formatIsoDateTimeShortBr(ordem.deslocamento_inicio_em).slice(-5)}
+                          </div>
+                        )}
                       </div>
                     ) : (
-                      /* Etapa 2: Já está no equipamento -> Formulário O que Consertou + Direcionamento */
-                      <div className="space-y-3 pt-1">
-                        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 flex items-center justify-between text-xs text-emerald-800">
-                          <span className="font-bold flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                            No equipamento desde{' '}
-                            {formatIsoDateTimeShortBr(ordem.chegada_equipamento_em)}
+                      /* ETAPA 2: JÁ ESTÁ NA MÁQUINA — PREENCHIMENTO RÁPIDO EM 2 PASSOS */
+                      <div className="space-y-4 pt-1">
+                        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between text-sm text-emerald-900">
+                          <span className="font-extrabold flex items-center gap-2">
+                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse" />
+                            Chegou às{' '}
+                            {formatIsoDateTimeShortBr(ordem.chegada_equipamento_em).slice(-5)}
                           </span>
-                          <span className="font-semibold">
+                          <span className="font-black bg-white px-2.5 py-0.5 rounded-lg border border-emerald-200 text-xs">
                             <Clock className="w-3.5 h-3.5 inline mr-1" />
                             {formatMinutesHuman(reparoMin)}
                           </span>
                         </div>
 
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold uppercase text-slate-600">
-                            Diagnóstico / Causa Encontrada
+                        {/* PASSO 1: O QUE FOI CONSERTADO (BOTÕES RÁPIDOS + TEXTO GRANDE) */}
+                        <div className="space-y-2">
+                          <label className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                            <span className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black inline-flex items-center justify-center">
+                              1
+                            </span>
+                            O que você fez / consertou? *
                           </label>
-                          <Input
-                            value={draft.diagnostico}
-                            onChange={(e) => updateDraft(ordem.id, { diagnostico: e.target.value })}
-                            placeholder="O que causou a falha no equipamento?"
-                            className="h-9 text-xs"
-                          />
-                        </div>
 
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold uppercase text-slate-700">
-                            🔧 O que você Consertou / Serviço Executado *
-                          </label>
-                          <Textarea
+                          <p className="text-xs text-slate-500 flex items-center gap-1">
+                            <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                            Toque para preencher rápido ou escreva abaixo:
+                          </p>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {QUICK_REPAIR_CHIPS.map((chip) => {
+                              const isAdded = draft.servicoExecutado
+                                .toUpperCase()
+                                .includes(chip.text.toUpperCase());
+                              return (
+                                <button
+                                  key={chip.label}
+                                  type="button"
+                                  onClick={() => handleQuickRepairChip(ordem.id, chip.text)}
+                                  className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-extrabold text-left transition-all active:scale-[0.98] ${
+                                    isAdded
+                                      ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                      : 'bg-slate-50 text-slate-800 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {chip.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <textarea
                             rows={2}
                             value={draft.servicoExecutado}
                             onChange={(e) =>
                               updateDraft(ordem.id, { servicoExecutado: e.target.value })
                             }
-                            placeholder="Descreva o conserto ou intervenção realizada..."
-                            className="text-xs"
+                            placeholder="Descreva ou complemente o que foi consertado..."
+                            className="w-full rounded-2xl border-2 border-slate-300 bg-white p-3.5 text-base font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
                           />
-                        </div>
 
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-bold uppercase text-slate-600">
-                            Peças / Materiais Aplicados (Opcional)
-                          </label>
-                          <Input
-                            value={draft.pecasUtilizadas}
-                            onChange={(e) =>
-                              updateDraft(ordem.id, { pecasUtilizadas: e.target.value })
+                          {/* Campos opcionais recolhidos por padrão para não poluir */}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowOptionalByOrder((p) => ({
+                                ...p,
+                                [ordem.id]: !showOptional,
+                              }))
                             }
-                            placeholder="Ex: Mangueira 1/2, filtro, retentor, óleo..."
-                            className="h-9 text-xs"
-                          />
+                            className="w-full h-10 rounded-xl bg-slate-100 text-xs font-extrabold text-slate-700 flex items-center justify-center gap-1.5"
+                          >
+                            {showOptional ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            )}
+                            {showOptional
+                              ? 'Ocultar Peças e Causa (Opcional)'
+                              : '+ Informar Peças Trocadas ou Causa (Opcional)'}
+                          </button>
+
+                          {showOptional && (
+                            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-3">
+                              <div className="space-y-1.5">
+                                <label className="text-xs font-extrabold uppercase text-slate-600">
+                                  Peças / Materiais Utilizados
+                                </label>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {QUICK_PARTS_CHIPS.map((pt) => (
+                                    <button
+                                      key={pt}
+                                      type="button"
+                                      onClick={() => handleQuickPartChip(ordem.id, pt)}
+                                      className="h-8 px-2.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:scale-95"
+                                    >
+                                      + {pt}
+                                    </button>
+                                  ))}
+                                </div>
+                                <input
+                                  type="text"
+                                  value={draft.pecasUtilizadas}
+                                  onChange={(e) =>
+                                    updateDraft(ordem.id, { pecasUtilizadas: e.target.value })
+                                  }
+                                  placeholder="Ex: 1x Mangueira 1/2, 5L Óleo..."
+                                  className="w-full h-11 rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900"
+                                />
+                              </div>
+
+                              <div className="space-y-1">
+                                <label className="text-xs font-extrabold uppercase text-slate-600">
+                                  Causa do Defeito (Opcional)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.diagnostico}
+                                  onChange={(e) =>
+                                    updateDraft(ordem.id, { diagnostico: e.target.value })
+                                  }
+                                  placeholder="O que causou a quebra?"
+                                  className="w-full h-11 rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900"
+                                />
+                              </div>
+                            </div>
+                          )}
                         </div>
 
-                        <div className="space-y-1.5">
-                          <label className="text-[11px] font-bold uppercase text-slate-700">
-                            🧭 Qual o Direcionamento para este Equipamento? *
+                        {/* PASSO 2: DIRECIONAMENTO DA MÁQUINA (4 CARTÕES GRANDES E CLAROS) */}
+                        <div className="space-y-2">
+                          <label className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                            <span className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black inline-flex items-center justify-center">
+                              2
+                            </span>
+                            Como ficou o equipamento? *
                           </label>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                            {DIRECIONAMENTO_LIST.map((dirKey) => {
-                              const dMeta = DIRECIONAMENTO_EQUIPAMENTO_META[dirKey];
-                              const active = draft.direcionamento === dirKey;
+
+                          <div className="grid grid-cols-1 gap-2">
+                            {PRIMARY_DESTINATIONS.map((dest) => {
+                              const active = draft.direcionamento === dest.key;
+                              const DestIcon = dest.Icon;
                               return (
                                 <button
-                                  key={dirKey}
+                                  key={dest.key}
                                   type="button"
                                   onClick={() =>
-                                    updateDraft(ordem.id, { direcionamento: dirKey })
+                                    updateDraft(ordem.id, { direcionamento: dest.key })
                                   }
-                                  className={`text-left px-3 py-2 rounded-xl border text-xs font-bold transition-all ${
+                                  className={`w-full min-h-[64px] p-3 rounded-2xl border-2 flex items-center gap-3 text-left transition-all active:scale-[0.99] ${
                                     active
-                                      ? `ring-2 ring-offset-1 ${dMeta.badgeClass}`
-                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                      ? dest.activeClass
+                                      : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
                                   }`}
                                 >
-                                  {dMeta.label}
+                                  <div
+                                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                                      active
+                                        ? dest.iconBgClass
+                                        : 'bg-slate-100 text-slate-600'
+                                    }`}
+                                  >
+                                    <DestIcon className="w-6 h-6" />
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-sm font-black leading-tight">
+                                      {dest.title}
+                                    </p>
+                                    <p className="text-xs opacity-80 mt-0.5 leading-snug">
+                                      {dest.subtitle}
+                                    </p>
+                                  </div>
+                                  <div
+                                    className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                      active
+                                        ? 'border-current bg-current/15'
+                                        : 'border-slate-300'
+                                    }`}
+                                  >
+                                    {active && (
+                                      <div className="w-2.5 h-2.5 rounded-full bg-current" />
+                                    )}
+                                  </div>
                                 </button>
                               );
                             })}
                           </div>
+
+                          {/* Opções Extras de Direcionamento */}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowExtraDestByOrder((p) => ({
+                                ...p,
+                                [ordem.id]: !showExtraDest,
+                              }))
+                            }
+                            className="w-full h-9 rounded-xl text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center justify-center gap-1"
+                          >
+                            {showExtraDest ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                            Outras opções (Restrição / Oficina Externa / Bloqueio)
+                          </button>
+
+                          {showExtraDest && (
+                            <div className="space-y-1.5 pt-0.5">
+                              {EXTRA_DESTINATIONS.map((ext) => {
+                                const active = draft.direcionamento === ext.key;
+                                return (
+                                  <button
+                                    key={ext.key}
+                                    type="button"
+                                    onClick={() =>
+                                      updateDraft(ordem.id, { direcionamento: ext.key })
+                                    }
+                                    className={`w-full p-3 rounded-2xl border-2 text-left transition-all ${
+                                      active
+                                        ? 'border-blue-600 bg-blue-50 text-blue-950'
+                                        : 'border-slate-200 bg-slate-50 text-slate-700'
+                                    }`}
+                                  >
+                                    <p className="text-sm font-extrabold">{ext.title}</p>
+                                    <p className="text-xs opacity-75">{ext.subtitle}</p>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
 
+                        {/* Previsão Simplificada com Botões de 1 Toque quando ficar parada */}
                         {needsPrevisao && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <div className="space-y-1">
-                              <label className="text-[10px] font-bold uppercase text-slate-500">
-                                Previsão de Liberação
-                              </label>
-                              <Input
-                                type="date"
-                                value={draft.previsaoData}
-                                onChange={(e) =>
-                                  updateDraft(ordem.id, { previsaoData: e.target.value })
-                                }
-                                className="h-9 text-xs"
-                              />
+                          <div className="rounded-2xl bg-amber-50/80 border border-amber-200 p-3.5 space-y-2.5">
+                            <label className="text-xs font-extrabold uppercase text-amber-900 block">
+                              Previsão de Liberação (Opcional)
+                            </label>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {[
+                                { label: 'Hoje', val: todayIso },
+                                { label: 'Amanhã', val: addDaysIso(todayIso, 1) },
+                                { label: '+2 Dias', val: addDaysIso(todayIso, 2) },
+                                { label: 'Limpar', val: '' },
+                              ].map((q) => (
+                                <button
+                                  key={q.label}
+                                  type="button"
+                                  onClick={() =>
+                                    updateDraft(ordem.id, { previsaoData: q.val })
+                                  }
+                                  className={`h-10 rounded-xl text-xs font-extrabold border ${
+                                    draft.previsaoData === q.val && q.val !== ''
+                                      ? 'bg-amber-600 text-white border-amber-600'
+                                      : 'bg-white text-amber-950 border-amber-200'
+                                  }`}
+                                >
+                                  {q.label}
+                                </button>
+                              ))}
                             </div>
-                            <div className="space-y-1">
-                              <label className="text-[10px] font-bold uppercase text-slate-500">
-                                Nº O.S. Oficina (Opcional)
-                              </label>
-                              <Input
-                                value={draft.osManutencao}
-                                onChange={(e) =>
-                                  updateDraft(ordem.id, { osManutencao: e.target.value })
-                                }
-                                placeholder="Ex: OS-1510"
-                                className="h-9 text-xs"
-                              />
-                            </div>
+                            <input
+                              type="date"
+                              value={draft.previsaoData}
+                              onChange={(e) =>
+                                updateDraft(ordem.id, { previsaoData: e.target.value })
+                              }
+                              className="w-full h-11 rounded-xl border border-amber-300 bg-white px-3 text-base font-semibold text-slate-900"
+                            />
                           </div>
                         )}
 
-                        <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                          <Button
+                        {/* BOTÃO FINAL GIGANTE PARA CONCLUIR */}
+                        <div className="space-y-2 pt-1">
+                          <button
                             type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-10 text-xs"
-                            disabled={isBusy}
-                            onClick={() => executeAction(ordem, 'PROGRESSO')}
-                          >
-                            <Save className="w-3.5 h-3.5 mr-1.5" />
-                            Salvar Parcial
-                          </Button>
-
-                          <Button
-                            type="button"
-                            size="sm"
-                            className="h-10 text-xs font-bold flex-1 bg-blue-600 hover:bg-blue-700 text-white"
                             disabled={isBusy}
                             onClick={() => executeAction(ordem, 'CONCLUIR')}
+                            className="w-full h-16 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white shadow-lg px-4 flex items-center justify-center gap-2.5 text-base font-black tracking-wide transition-all disabled:opacity-60"
                           >
                             {isBusy ? (
-                              <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                              <Loader2 className="w-6 h-6 animate-spin" />
                             ) : (
-                              <Wrench className="w-4 h-4 mr-1.5" />
+                              <CheckCircle2 className="w-6 h-6 shrink-0" />
                             )}
-                            Concluir Atendimento &amp; Direcionar Máquina
-                          </Button>
+                            <span>{submitBtnText}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => executeAction(ordem, 'PROGRESSO')}
+                            className="w-full h-11 rounded-xl border border-slate-300 bg-slate-50 text-slate-700 text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.99]"
+                          >
+                            <Save className="w-4 h-4" />
+                            Salvar Rascunho e Continuar Depois
+                          </button>
                         </div>
                       </div>
                     )}
@@ -994,46 +1381,6 @@ export default function MecanicoCampoExterno() {
                 </div>
               );
             })}
-          </div>
-        )}
-
-        {/* Atendimentos Concluídos no Dia */}
-        {concluidasHoje.length > 0 && (
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-2.5">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-              <History className="w-3.5 h-3.5 text-blue-600" />
-              Atendimentos Concluídos Hoje ({concluidasHoje.length})
-            </h3>
-            <div className="divide-y divide-slate-100">
-              {concluidasHoje.map((c) => {
-                const dMeta = c.direcionamento_equipamento
-                  ? DIRECIONAMENTO_EQUIPAMENTO_META[c.direcionamento_equipamento]
-                  : null;
-                return (
-                  <div key={c.id} className="py-2.5 space-y-1 text-xs">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-slate-900">{c.placa}</span>
-                        <span className="text-slate-500">{c.tipo_equipamento}</span>
-                        {dMeta && (
-                          <span
-                            className={`px-2 py-0.2 rounded-full text-[10px] font-bold border ${dMeta.badgeClass}`}
-                          >
-                            {dMeta.shortLabel}
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-[11px] text-slate-400">
-                        Concluído às {formatIsoDateTimeShortBr(c.concluido_em).slice(-5)}
-                      </span>
-                    </div>
-                    <p className="text-slate-600">
-                      <strong>Conserto:</strong> {c.servico_executado}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
           </div>
         )}
       </main>
