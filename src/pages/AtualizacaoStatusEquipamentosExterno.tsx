@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   Clock,
@@ -39,6 +39,18 @@ import {
   saveGestaoEquipamentos,
   normalizePlateKey,
 } from '@/lib/equipamentos-service';
+import {
+  broadcastLiveEquipmentAlert,
+  playEquipmentAlertSound,
+  showAndroidSystemNotification,
+  subscribeLiveEquipmentAlerts,
+  useAndroidFieldAppConfig,
+  type LiveEquipmentAlertEvent,
+} from '@/lib/pwa-alert-engine';
+import {
+  AndroidAppAndAlertBar,
+  LiveEquipmentAlertModal,
+} from '@/components/equipamentos/LiveEquipmentAlertModal';
 
 type SituacaoProgramacaoDia =
   | 'PARADA_ABERTA_CCO'
@@ -169,6 +181,17 @@ function renderProgramacaoBadge(sit?: SituacaoProgramacaoDia, detalhe?: string) 
 export default function AtualizacaoStatusEquipamentosExterno() {
   const { token } = useParams<{ token: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+
+  const androidApp = useAndroidFieldAppConfig({
+    appName: 'Status Frota — Gestão de Equipamentos',
+    shortName: 'Status Frota',
+    routePath: `${location.pathname}${location.search}`,
+    themeColor: '#1e3a8a',
+  });
+
+  const [alertQueue, setAlertQueue] = useState<LiveEquipmentAlertEvent[]>([]);
+  const recentDedupeRef = useRef<Map<string, number>>(new Map());
 
   const initialDateParam = searchParams.get('data') || '';
   const initialTipoParam = searchParams.get('tipo') || 'TODOS';
@@ -466,6 +489,26 @@ export default function AtualizacaoStatusEquipamentosExterno() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  // Recebe alertas sonoros + pop-up ao vivo sempre que um equipamento for liberado ou redirecionado
+  useEffect(() => {
+    if (!token || !valid) return;
+    const unsub = subscribeLiveEquipmentAlerts((evt) => {
+      const k = `${evt.placa}:${evt.kind}:${evt.direcionamentoLabel || ''}:${evt.horario}`;
+      const prev = recentDedupeRef.current.get(k) || 0;
+      if (Date.now() - prev < 25000) return;
+      recentDedupeRef.current.set(k, Date.now());
+
+      playEquipmentAlertSound(evt.kind);
+      showAndroidSystemNotification(evt);
+      setAlertQueue((q) => [...q, evt]);
+      loadContext(selectedDate);
+    });
+
+    return () => {
+      unsub();
+    };
+  }, [token, valid, selectedDate, loadContext]);
+
   const handleDateChange = (newDate: string) => {
     if (!newDate) return;
     setSelectedDate(newDate);
@@ -690,6 +733,22 @@ export default function AtualizacaoStatusEquipamentosExterno() {
           setDrafts((prev) => ({ ...prev, [eq.id]: buildDraftFromEquip(finalEq) }));
         }
         setLogsDia((prev) => [newLog, ...prev]);
+        const isRelFb = STATUS_OPERACIONAL_META[draft.statusNovo]?.isDisponivel;
+        playEquipmentAlertSound(isRelFb ? 'RELEASE_SUCCESS' : 'DIRECTION_WARNING');
+        broadcastLiveEquipmentAlert({
+          kind: isRelFb ? 'RELEASE_SUCCESS' : 'DIRECTION_WARNING',
+          categoriaLabel: isRelFb ? 'EQUIPAMENTO LIBERADO' : 'NOVO STATUS DA FROTA',
+          titulo: isRelFb
+            ? `${eq.placa} liberado (${STATUS_OPERACIONAL_META[draft.statusNovo].shortLabel})!`
+            : `${eq.placa} atualizado p/ ${STATUS_OPERACIONAL_META[draft.statusNovo].shortLabel}`,
+          placa: eq.placa,
+          tipoEquipamento: eq.tipoFamiliaCCO,
+          subtitulo: draft.motivo.trim() || undefined,
+          detalheServico: draft.planoAcao.trim() || undefined,
+          direcionamentoLabel: STATUS_OPERACIONAL_META[draft.statusNovo].label,
+          local: draft.localManutencao || undefined,
+          responsavel: gestor,
+        });
         toast.success(
           `${eq.placa} atualizado para ${STATUS_OPERACIONAL_META[draft.statusNovo].shortLabel}!`
         );
@@ -728,6 +787,23 @@ export default function AtualizacaoStatusEquipamentosExterno() {
       if (data.log) {
         setLogsDia((prev) => [data.log as EquipamentoStatusLog, ...prev]);
       }
+
+      const isRelRpc = STATUS_OPERACIONAL_META[draft.statusNovo]?.isDisponivel;
+      playEquipmentAlertSound(isRelRpc ? 'RELEASE_SUCCESS' : 'DIRECTION_WARNING');
+      broadcastLiveEquipmentAlert({
+        kind: isRelRpc ? 'RELEASE_SUCCESS' : 'DIRECTION_WARNING',
+        categoriaLabel: isRelRpc ? 'EQUIPAMENTO LIBERADO' : 'NOVO STATUS DA FROTA',
+        titulo: isRelRpc
+          ? `${eq.placa} liberado (${STATUS_OPERACIONAL_META[draft.statusNovo].shortLabel})!`
+          : `${eq.placa} atualizado p/ ${STATUS_OPERACIONAL_META[draft.statusNovo].shortLabel}`,
+        placa: eq.placa,
+        tipoEquipamento: eq.tipoFamiliaCCO,
+        subtitulo: draft.motivo.trim() || undefined,
+        detalheServico: draft.planoAcao.trim() || undefined,
+        direcionamentoLabel: STATUS_OPERACIONAL_META[draft.statusNovo].label,
+        local: draft.localManutencao || undefined,
+        responsavel: gestor,
+      });
 
       toast.success(
         `${eq.placa} atualizado para ${STATUS_OPERACIONAL_META[draft.statusNovo].shortLabel}!`
@@ -833,6 +909,14 @@ export default function AtualizacaoStatusEquipamentosExterno() {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 pt-4 space-y-4">
+        <AndroidAppAndAlertBar
+          isInstalled={androidApp.isInstalled}
+          canNativeInstall={androidApp.canNativeInstall}
+          onPromptInstall={androidApp.promptNativeInstall}
+          wakeLockActive={androidApp.wakeLockActive}
+          onToggleWakeLock={androidApp.toggleWakeLock}
+        />
+
         {/* Identificação do Gestor de Frotas + Resumo da Programação */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
@@ -1321,6 +1405,12 @@ export default function AtualizacaoStatusEquipamentosExterno() {
           </div>
         )}
       </main>
+
+      <LiveEquipmentAlertModal
+        alertEvent={alertQueue[0] || null}
+        queueCount={alertQueue.length}
+        onDismiss={() => setAlertQueue((prev) => prev.slice(1))}
+      />
     </div>
   );
 }

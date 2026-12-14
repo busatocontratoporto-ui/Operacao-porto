@@ -75,6 +75,7 @@ import {
   type OrdemMecanicoCampo,
   type PrioridadeMecanico,
 } from '@/lib/mecanico-campo-service';
+import { broadcastLiveEquipmentAlert } from '@/lib/pwa-alert-engine';
 import { LinksMecanicoCampoModal } from '@/components/equipamentos/LinksMecanicoCampoModal';
 
 interface EquipamentosMecanicoCampoTabProps {
@@ -550,6 +551,21 @@ export function EquipamentosMecanicoCampoTab({
       });
       onPayloadSynced(nextPayload);
 
+      broadcastLiveEquipmentAlert({
+        kind: 'DISPATCH_URGENT',
+        categoriaLabel: editingOrdem ? 'ATUALIZAÇÃO DE ATENDIMENTO' : 'NOVO EQUIPAMENTO DIRECIONADO',
+        titulo: editingOrdem
+          ? `Atendimento ${finalSaved.placa} atualizado (${finalSaved.sequencia}º da fila)`
+          : `${finalSaved.placa} direcionado p/ ${finalSaved.mecanico_nome} (${finalSaved.sequencia}º da fila)`,
+        placa: finalSaved.placa,
+        tipoEquipamento: finalSaved.tipo_equipamento,
+        subtitulo: finalSaved.defeito_relatado,
+        local: `${finalSaved.local_tipo}${finalSaved.local_detalhe ? ` — ${finalSaved.local_detalhe}` : ''}`,
+        prioridade: PRIORIDADE_MECANICO_META[finalSaved.prioridade]?.shortLabel || finalSaved.prioridade,
+        sequencia: finalSaved.sequencia,
+        responsavel: finalSaved.direcionado_por_nome || 'Gestão de Frotas',
+      });
+
       setDispatchOpen(false);
       toast.success(
         editingOrdem
@@ -588,8 +604,21 @@ export function EquipamentosMecanicoCampoTab({
     );
 
     await saveBatchSequenciaOrdens(updates, usingFallback);
+    const novaPos = mapSeq.get(ordem.id) || ordem.sequencia;
+    broadcastLiveEquipmentAlert({
+      kind: 'DISPATCH_URGENT',
+      categoriaLabel: 'SEQUÊNCIA DA FILA ALTERADA',
+      titulo: `${ordem.placa} passou para ${novaPos}º na fila de atendimento!`,
+      placa: ordem.placa,
+      tipoEquipamento: ordem.tipo_equipamento,
+      subtitulo: ordem.defeito_relatado,
+      local: `${ordem.local_tipo}${ordem.local_detalhe ? ` — ${ordem.local_detalhe}` : ''}`,
+      prioridade: PRIORIDADE_MECANICO_META[ordem.prioridade]?.shortLabel || ordem.prioridade,
+      sequencia: novaPos,
+      responsavel: defaultDispatcherName || 'Gestão de Frotas',
+    });
     toast.success(
-      `Sequência atualizada: ${ordem.placa} agora é ${mapSeq.get(ordem.id)}º na fila de ${
+      `Sequência atualizada: ${ordem.placa} agora é ${novaPos}º na fila de ${
         ordem.mecanico_nome || 'campo'
       }.`
     );
@@ -607,6 +636,18 @@ export function EquipamentosMecanicoCampoTab({
       [{ id: ordem.id, sequencia: ordem.sequencia, prioridade: novaPrio }],
       usingFallback
     );
+    broadcastLiveEquipmentAlert({
+      kind: 'DISPATCH_URGENT',
+      categoriaLabel: 'PRIORIDADE ATUALIZADA',
+      titulo: `Prioridade de ${ordem.placa} alterada p/ ${PRIORIDADE_MECANICO_META[novaPrio].shortLabel}`,
+      placa: ordem.placa,
+      tipoEquipamento: ordem.tipo_equipamento,
+      subtitulo: ordem.defeito_relatado,
+      local: `${ordem.local_tipo}${ordem.local_detalhe ? ` — ${ordem.local_detalhe}` : ''}`,
+      prioridade: PRIORIDADE_MECANICO_META[novaPrio].shortLabel,
+      sequencia: ordem.sequencia,
+      responsavel: defaultDispatcherName || 'Gestão de Frotas',
+    });
     toast.success(
       `Prioridade de ${ordem.placa} alterada para ${PRIORIDADE_MECANICO_META[novaPrio].shortLabel}.`
     );
@@ -630,6 +671,17 @@ export function EquipamentosMecanicoCampoTab({
         currentPayload,
       });
       onPayloadSynced(nextPayload);
+
+      broadcastLiveEquipmentAlert({
+        kind: 'ARRIVAL_INFO',
+        categoriaLabel: 'MECÂNICO NO EQUIPAMENTO',
+        titulo: `Mecânico chegou no equipamento ${saved.placa}`,
+        placa: saved.placa,
+        tipoEquipamento: saved.tipo_equipamento,
+        subtitulo: saved.defeito_relatado,
+        local: `${saved.local_tipo}${saved.local_detalhe ? ` — ${saved.local_detalhe}` : ''}`,
+        responsavel: saved.mecanico_nome,
+      });
 
       toast.success(`Chegada registrada no equipamento ${ordem.placa}!`);
     } finally {
@@ -686,6 +738,25 @@ export function EquipamentosMecanicoCampoTab({
       onPayloadSynced(nextPayload);
 
       const dirLabel = DIRECIONAMENTO_EQUIPAMENTO_META[concDirecionamento].shortLabel;
+      const isRel =
+        concDirecionamento === 'LIBERADO_OPERACAO' ||
+        concDirecionamento === 'LIBERADO_RESERVA' ||
+        concDirecionamento === 'OPERACAO_COM_RESTRICAO';
+
+      broadcastLiveEquipmentAlert({
+        kind: isRel ? 'RELEASE_SUCCESS' : 'DIRECTION_WARNING',
+        categoriaLabel: isRel ? 'EQUIPAMENTO LIBERADO' : 'NOVO DIRECIONAMENTO',
+        titulo: isRel
+          ? `${saved.placa} liberado (${dirLabel})!`
+          : `${saved.placa}: ${dirLabel}`,
+        placa: saved.placa,
+        tipoEquipamento: saved.tipo_equipamento,
+        detalheServico: saved.servico_executado,
+        direcionamentoLabel: DIRECIONAMENTO_EQUIPAMENTO_META[concDirecionamento].label,
+        local: `${saved.local_tipo}${saved.local_detalhe ? ` — ${saved.local_detalhe}` : ''}`,
+        responsavel: saved.mecanico_nome,
+      });
+
       setConcluirTarget(null);
       toast.success(
         `Atendimento de ${saved.placa} concluído (${dirLabel}) — Gestão de Frotas${

@@ -1,7 +1,17 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Truck, Activity, BarChart3, Loader2, CheckCircle2, Wrench, Link2 } from 'lucide-react';
+import {
+  Truck,
+  Activity,
+  BarChart3,
+  Loader2,
+  CheckCircle2,
+  Wrench,
+  Link2,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -43,6 +53,18 @@ import {
   loadOrdensMecanicoCampo,
   type OrdemMecanicoCampo,
 } from '@/lib/mecanico-campo-service';
+import {
+  broadcastLiveEquipmentAlert,
+  ensureAudioAutoUnlockBound,
+  isAlertSoundEnabled,
+  playEquipmentAlertSound,
+  requestAndroidNotificationPermission,
+  setAlertSoundEnabled,
+  showAndroidSystemNotification,
+  subscribeLiveEquipmentAlerts,
+  type LiveEquipmentAlertEvent,
+} from '@/lib/pwa-alert-engine';
+import { LiveEquipmentAlertModal } from '@/components/equipamentos/LiveEquipmentAlertModal';
 
 const SUB_TABS = [
   {
@@ -97,8 +119,28 @@ export default function GestaoEquipamentos() {
   const [linksModalOpen, setLinksModalOpen] = useState(false);
   const [ordensMecanico, setOrdensMecanico] = useState<OrdemMecanicoCampo[]>([]);
   const [usingMecanicoFallback, setUsingMecanicoFallback] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isAlertSoundEnabled());
+  const [liveAlertQueue, setLiveAlertQueue] = useState<LiveEquipmentAlertEvent[]>([]);
   const payloadRef = useRef<GestaoEquipamentosPayload | null>(null);
   const lastLocalSaveMsRef = useRef<number>(0);
+
+  useEffect(() => {
+    ensureAudioAutoUnlockBound();
+    const unsub = subscribeLiveEquipmentAlerts((evt) => {
+      playEquipmentAlertSound(evt.kind);
+      showAndroidSystemNotification(evt);
+      setLiveAlertQueue((prev) => [...prev, evt]);
+      loadOrdensMecanicoCampo()
+        .then((res) => {
+          setOrdensMecanico(res.ordens);
+          setUsingMecanicoFallback(res.usingFallback);
+        })
+        .catch(() => {});
+    });
+    return () => {
+      unsub();
+    };
+  }, []);
 
   useEffect(() => {
     payloadRef.current = payload;
@@ -424,6 +466,21 @@ export default function GestaoEquipamentos() {
       `Status de ${params.equipamento.placa} atualizado (${STATUS_OPERACIONAL_META[params.statusNovo].shortLabel})${params.operadorNovoNome ? ` • Operador: ${params.operadorNovoNome}` : ''
       } — sincronizado com CCO, Medição e SSMA!`
     );
+
+    broadcastLiveEquipmentAlert({
+      kind: isNowAvailable ? 'RELEASE_SUCCESS' : 'DIRECTION_WARNING',
+      categoriaLabel: isNowAvailable ? 'EQUIPAMENTO LIBERADO' : 'ATUALIZAÇÃO DE STATUS DA FROTA',
+      titulo: isNowAvailable
+        ? `${params.equipamento.placa} liberado (${STATUS_OPERACIONAL_META[params.statusNovo].shortLabel})!`
+        : `${params.equipamento.placa}: ${STATUS_OPERACIONAL_META[params.statusNovo].shortLabel}`,
+      placa: params.equipamento.placa,
+      tipoEquipamento: params.equipamento.tipoFamiliaCCO,
+      subtitulo: params.motivo || undefined,
+      detalheServico: params.planoAcao || params.observacao || undefined,
+      direcionamentoLabel: STATUS_OPERACIONAL_META[params.statusNovo].label,
+      local: params.localManutencao || undefined,
+      responsavel: params.responsavelNome,
+    });
   };
 
   const canWrite = canCreate('gestao_equipamentos') || canEdit('gestao_equipamentos');
@@ -501,8 +558,38 @@ export default function GestaoEquipamentos() {
             </p>
           </div>
 
-          {canWrite && (
-            <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="outline"
+              size="sm"
+              className={`h-8 text-xs gap-1.5 ${
+                soundEnabled
+                  ? 'border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10'
+                  : 'text-muted-foreground'
+              }`}
+              onClick={async () => {
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                setAlertSoundEnabled(next);
+                if (next) {
+                  playEquipmentAlertSound('RELEASE_SUCCESS', true);
+                  await requestAndroidNotificationPermission();
+                  toast.success('🔊 Alertas sonoros e pop-up ao vivo ativados!');
+                } else {
+                  toast.info('Alerta sonoro silenciado.');
+                }
+              }}
+              title="Ativar/desativar alerta sonoro ao vivo nas liberações e direcionamentos"
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-3.5 h-3.5" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" />
+              )}
+              {soundEnabled ? 'Alerta Sonoro: ON' : 'Alerta Sonoro: OFF'}
+            </Button>
+
+            {canWrite && (
               <Button
                 variant="outline"
                 size="sm"
@@ -512,8 +599,8 @@ export default function GestaoEquipamentos() {
                 <Link2 className="w-3.5 h-3.5" />
                 Link Externo (Status Frota)
               </Button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Barra das 3 Subabas */}
@@ -659,6 +746,12 @@ export default function GestaoEquipamentos() {
         tiposDisponiveis={tiposDisponiveis}
         colaboradores={colaboradores}
         onEnsureCloudSync={handleEnsureCloudSync}
+      />
+
+      <LiveEquipmentAlertModal
+        alertEvent={liveAlertQueue[0] || null}
+        queueCount={liveAlertQueue.length}
+        onDismiss={() => setLiveAlertQueue((prev) => prev.slice(1))}
       />
     </div>
   );

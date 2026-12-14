@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Building2,
@@ -44,6 +44,18 @@ import {
   type MecanicoCampoExternalLink,
   type OrdemMecanicoCampo,
 } from '@/lib/mecanico-campo-service';
+import {
+  broadcastLiveEquipmentAlert,
+  playEquipmentAlertSound,
+  showAndroidSystemNotification,
+  subscribeLiveEquipmentAlerts,
+  useAndroidFieldAppConfig,
+  type LiveEquipmentAlertEvent,
+} from '@/lib/pwa-alert-engine';
+import {
+  AndroidAppAndAlertBar,
+  LiveEquipmentAlertModal,
+} from '@/components/equipamentos/LiveEquipmentAlertModal';
 
 interface ExternalMecanicoLinkInfo {
   id: string;
@@ -180,6 +192,45 @@ function buildDraftFromOrder(o: OrdemMecanicoCampo): OrderRepairDraft {
 
 export default function MecanicoCampoExterno() {
   const { token } = useParams<{ token: string }>();
+  const location = useLocation();
+
+  const androidApp = useAndroidFieldAppConfig({
+    appName: 'Mecânico de Campo — Frota Porto',
+    shortName: 'Mecânico Frota',
+    routePath: `${location.pathname}${location.search}`,
+    themeColor: '#0f172a',
+  });
+
+  const [alertQueue, setAlertQueue] = useState<LiveEquipmentAlertEvent[]>([]);
+  const hasInitSnapshotRef = useRef<boolean>(false);
+  const prevSnapshotRef = useRef<
+    Map<
+      string,
+      {
+        status: string;
+        prioridade: string;
+        sequencia: number;
+        direcionamento: string;
+      }
+    >
+  >(new Map());
+  const recentAlertDedupeRef = useRef<Map<string, number>>(new Map());
+
+  const enqueueLiveAlert = useCallback((evt: LiveEquipmentAlertEvent, dedupeKey?: string) => {
+    const now = Date.now();
+    if (dedupeKey) {
+      const prevTs = recentAlertDedupeRef.current.get(dedupeKey) || 0;
+      if (now - prevTs < 25000) return;
+      recentAlertDedupeRef.current.set(dedupeKey, now);
+    }
+    playEquipmentAlertSound(evt.kind);
+    showAndroidSystemNotification(evt);
+    setAlertQueue((prev) => [...prev, evt]);
+  }, []);
+
+  const markLocalActionKey = useCallback((dedupeKey: string) => {
+    recentAlertDedupeRef.current.set(dedupeKey, Date.now());
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [valid, setValid] = useState(true);
@@ -209,16 +260,148 @@ export default function MecanicoCampoExterno() {
   const [showOptionalByOrder, setShowOptionalByOrder] = useState<Record<string, boolean>>({});
   const [showExtraDestByOrder, setShowExtraDestByOrder] = useState<Record<string, boolean>>({});
 
-  const loadContext = useCallback(async () => {
-    if (!token) {
-      setValid(false);
-      setInvalidReason('Token do Mecânico de Campo ausente.');
-      setLoading(false);
-      return;
-    }
+  const processSnapshotAlerts = useCallback(
+    (ativas: OrdemMecanicoCampo[], concluidas: OrdemMecanicoCampo[]) => {
+      const nextMap = new Map<
+        string,
+        { status: string; prioridade: string; sequencia: number; direcionamento: string }
+      >();
 
-    setLoading(true);
-    try {
+      const allCurrent = [...ativas, ...concluidas];
+      for (const o of allCurrent) {
+        const key = o.codigo_os || o.id;
+        nextMap.set(key, {
+          status: o.status,
+          prioridade: o.prioridade,
+          sequencia: o.sequencia || 1,
+          direcionamento: o.direcionamento_equipamento || '',
+        });
+      }
+
+      if (!hasInitSnapshotRef.current) {
+        hasInitSnapshotRef.current = true;
+        prevSnapshotRef.current = nextMap;
+        return;
+      }
+
+      const prevMap = prevSnapshotRef.current;
+      const hora = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date());
+
+      for (const o of ativas) {
+        const key = o.codigo_os || o.id;
+        const prev = prevMap.get(key);
+        if (!prev) {
+          enqueueLiveAlert(
+            {
+              id: `snap-new-${key}-${Date.now()}`,
+              senderId: 'snapshot',
+              kind: 'DISPATCH_URGENT',
+              categoriaLabel: 'NOVO EQUIPAMENTO NA FILA',
+              titulo: `${o.placa} direcionado para atendimento!`,
+              placa: o.placa,
+              tipoEquipamento: o.tipo_equipamento,
+              subtitulo: o.defeito_relatado,
+              local: `${o.local_tipo}${o.local_detalhe ? ` — ${o.local_detalhe}` : ''}`,
+              prioridade: PRIORIDADE_MECANICO_META[o.prioridade]?.shortLabel || o.prioridade,
+              sequencia: o.sequencia,
+              responsavel: o.direcionado_por_nome || 'Gestão de Frotas',
+              horario: hora,
+            },
+            `${key}:NEW`
+          );
+        } else if (
+          prev.prioridade !== o.prioridade ||
+          (prev.sequencia !== (o.sequencia || 1) && (o.sequencia || 1) === 1)
+        ) {
+          enqueueLiveAlert(
+            {
+              id: `snap-seq-${key}-${Date.now()}`,
+              senderId: 'snapshot',
+              kind: 'DISPATCH_URGENT',
+              categoriaLabel: 'ATUALIZAÇÃO DE FILA / PRIORIDADE',
+              titulo: `${o.placa} atualizado para ${o.sequencia}º da fila!`,
+              placa: o.placa,
+              tipoEquipamento: o.tipo_equipamento,
+              subtitulo: o.defeito_relatado,
+              local: `${o.local_tipo}${o.local_detalhe ? ` — ${o.local_detalhe}` : ''}`,
+              prioridade: PRIORIDADE_MECANICO_META[o.prioridade]?.shortLabel || o.prioridade,
+              sequencia: o.sequencia,
+              responsavel: o.direcionado_por_nome || 'Gestão de Frotas',
+              horario: hora,
+            },
+            `${key}:PRIO:${o.prioridade}:${o.sequencia}`
+          );
+        } else if (prev.status !== 'NO_EQUIPAMENTO' && o.status === 'NO_EQUIPAMENTO') {
+          enqueueLiveAlert(
+            {
+              id: `snap-arr-${key}-${Date.now()}`,
+              senderId: 'snapshot',
+              kind: 'ARRIVAL_INFO',
+              categoriaLabel: 'ATENDIMENTO INICIADO',
+              titulo: `Mecânico chegou no equipamento ${o.placa}`,
+              placa: o.placa,
+              tipoEquipamento: o.tipo_equipamento,
+              local: `${o.local_tipo}${o.local_detalhe ? ` — ${o.local_detalhe}` : ''}`,
+              responsavel: o.mecanico_nome,
+              horario: hora,
+            },
+            `${key}:CHEGADA`
+          );
+        }
+      }
+
+      for (const c of concluidas) {
+        const key = c.codigo_os || c.id;
+        const prev = prevMap.get(key);
+        if (prev && prev.status !== 'CONCLUIDO') {
+          const isRel =
+            c.direcionamento_equipamento === 'LIBERADO_OPERACAO' ||
+            c.direcionamento_equipamento === 'LIBERADO_RESERVA' ||
+            c.direcionamento_equipamento === 'OPERACAO_COM_RESTRICAO';
+          const dMeta = c.direcionamento_equipamento
+            ? DIRECIONAMENTO_EQUIPAMENTO_META[c.direcionamento_equipamento]
+            : null;
+          enqueueLiveAlert(
+            {
+              id: `snap-done-${key}-${Date.now()}`,
+              senderId: 'snapshot',
+              kind: isRel ? 'RELEASE_SUCCESS' : 'DIRECTION_WARNING',
+              categoriaLabel: isRel ? 'EQUIPAMENTO LIBERADO' : 'NOVO DIRECIONAMENTO',
+              titulo: isRel
+                ? `${c.placa} liberado pelo Mecânico!`
+                : `${c.placa}: ${dMeta?.shortLabel || 'Novo direcionamento'}`,
+              placa: c.placa,
+              tipoEquipamento: c.tipo_equipamento,
+              detalheServico: c.servico_executado,
+              direcionamentoLabel: dMeta?.label || '',
+              responsavel: c.mecanico_nome,
+              horario: hora,
+            },
+            `${key}:CONCLUIR:${c.direcionamento_equipamento}`
+          );
+        }
+      }
+
+      prevSnapshotRef.current = nextMap;
+    },
+    [enqueueLiveAlert]
+  );
+
+  const loadContext = useCallback(
+    async (silent = false) => {
+      if (!token) {
+        setValid(false);
+        setInvalidReason('Token do Mecânico de Campo ausente.');
+        setLoading(false);
+        return;
+      }
+
+      if (!silent) setLoading(true);
+      try {
       await ensureFallbackOrdensSyncedToTable();
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -288,6 +471,7 @@ export default function MecanicoCampoExterno() {
           setLinkInfo(lMeta);
           setOrdensAtivas(ativas);
           setConcluidasHoje(concl);
+          processSnapshotAlerts(ativas, concl);
 
           if (!mecanicoNome) {
             if (lMeta.mecanico_nome) {
@@ -368,6 +552,7 @@ export default function MecanicoCampoExterno() {
       ativas = sortOrdensFilaAtiva(ativas);
       setOrdensAtivas(ativas);
       setConcluidasHoje(concl);
+      processSnapshotAlerts(ativas, concl);
 
       if (!mecanicoNome) {
         if (lInfo?.mecanico_nome) {
@@ -387,24 +572,36 @@ export default function MecanicoCampoExterno() {
         });
         return next;
       });
-    } finally {
-      setLoading(false);
-    }
-  }, [token, mecanicoNome]);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [token, mecanicoNome, processSnapshotAlerts]
+  );
 
   useEffect(() => {
-    loadContext();
+    loadContext(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  // Escuta Broadcast instantâneo (< 200ms), Realtime DB e Polling silencioso (12s) para nunca perder alerta no Android
   useEffect(() => {
     if (!token || !valid) return;
+
+    const unsubBroadcast = subscribeLiveEquipmentAlerts((evt) => {
+      const dedupeKey = evt.direcionamentoLabel
+        ? `${evt.placa}:BROADCAST:${evt.direcionamentoLabel}:${evt.horario}`
+        : `${evt.placa}:BROADCAST:${evt.kind}:${evt.horario}`;
+      enqueueLiveAlert(evt, dedupeKey);
+      loadContext(true);
+    });
+
     const channel = supabase
       .channel(`mecanico_ext_realtime_${token.slice(0, 8)}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'mecanico_campo_ordens' },
-        () => loadContext()
+        () => loadContext(true)
       )
       .on(
         'postgres_changes',
@@ -414,14 +611,22 @@ export default function MecanicoCampoExterno() {
           table: 'busato_cadastros',
           filter: `id=eq.${FALLBACK_MECANICO_DOC_ID}`,
         },
-        () => loadContext()
+        () => loadContext(true)
       )
       .subscribe();
 
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadContext(true);
+      }
+    }, 12000);
+
     return () => {
+      unsubBroadcast();
+      window.clearInterval(pollTimer);
       supabase.removeChannel(channel);
     };
-  }, [token, valid, loadContext]);
+  }, [token, valid, loadContext, enqueueLiveAlert]);
 
   const handleMecanicoChange = (val: string) => {
     setMecanicoNome(val);
@@ -504,12 +709,53 @@ export default function MecanicoCampoExterno() {
       }
 
       const applyLocalSuccess = (saved: OrdemMecanicoCampo) => {
+        const oKey = saved.codigo_os || saved.id;
         if (acao === 'CONCLUIR') {
+          const isRel =
+            saved.direcionamento_equipamento === 'LIBERADO_OPERACAO' ||
+            saved.direcionamento_equipamento === 'LIBERADO_RESERVA' ||
+            saved.direcionamento_equipamento === 'OPERACAO_COM_RESTRICAO';
+          const dMeta = saved.direcionamento_equipamento
+            ? DIRECIONAMENTO_EQUIPAMENTO_META[saved.direcionamento_equipamento]
+            : null;
+
+          markLocalActionKey(`${oKey}:CONCLUIR:${saved.direcionamento_equipamento}`);
+          playEquipmentAlertSound(isRel ? 'RELEASE_SUCCESS' : 'DIRECTION_WARNING');
+
+          broadcastLiveEquipmentAlert({
+            kind: isRel ? 'RELEASE_SUCCESS' : 'DIRECTION_WARNING',
+            categoriaLabel: isRel ? 'EQUIPAMENTO LIBERADO' : 'NOVO DIRECIONAMENTO',
+            titulo: isRel
+              ? `${saved.placa} liberado pelo Mecânico!`
+              : `${saved.placa}: ${dMeta?.shortLabel || 'Novo direcionamento'}`,
+            placa: saved.placa,
+            tipoEquipamento: saved.tipo_equipamento,
+            detalheServico: saved.servico_executado,
+            direcionamentoLabel: dMeta?.label || '',
+            local: `${saved.local_tipo}${saved.local_detalhe ? ` — ${saved.local_detalhe}` : ''}`,
+            responsavel: mec,
+          });
+
           setOrdensAtivas((prev) => prev.filter((x) => x.id !== saved.id));
           setConcluidasHoje((prev) => [saved, ...prev]);
           setExpandedOrderId(null);
           toast.success(`✅ ${saved.placa} finalizado e atualizado na Frota!`);
         } else {
+          if (acao === 'CHEGADA') {
+            markLocalActionKey(`${oKey}:CHEGADA`);
+            playEquipmentAlertSound('ARRIVAL_INFO');
+            broadcastLiveEquipmentAlert({
+              kind: 'ARRIVAL_INFO',
+              categoriaLabel: 'MECÂNICO NO EQUIPAMENTO',
+              titulo: `Mecânico chegou no equipamento ${saved.placa}`,
+              placa: saved.placa,
+              tipoEquipamento: saved.tipo_equipamento,
+              subtitulo: saved.defeito_relatado,
+              local: `${saved.local_tipo}${saved.local_detalhe ? ` — ${saved.local_detalhe}` : ''}`,
+              responsavel: mec,
+            });
+          }
+
           setOrdensAtivas((prev) =>
             sortOrdensFilaAtiva(prev.map((x) => (x.id === saved.id ? saved : x)))
           );
@@ -676,7 +922,7 @@ export default function MecanicoCampoExterno() {
 
           <button
             type="button"
-            onClick={loadContext}
+            onClick={() => loadContext(false)}
             disabled={loading}
             className="h-11 px-3.5 rounded-xl bg-white/10 hover:bg-white/15 active:scale-95 border border-white/15 text-xs font-bold flex items-center gap-1.5 shrink-0 transition-transform"
           >
@@ -687,6 +933,15 @@ export default function MecanicoCampoExterno() {
       </header>
 
       <main className="max-w-xl mx-auto px-3.5 pt-3.5 space-y-3.5">
+        {/* Barra App Android + Alerta Sonoro & Tela Acesa */}
+        <AndroidAppAndAlertBar
+          isInstalled={androidApp.isInstalled}
+          canNativeInstall={androidApp.canNativeInstall}
+          onPromptInstall={androidApp.promptNativeInstall}
+          wakeLockActive={androidApp.wakeLockActive}
+          onToggleWakeLock={androidApp.toggleWakeLock}
+        />
+
         {/* Identificação Compacta e Toque Rápido de Mecânico */}
         <div className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-xs space-y-2.5">
           {!mecanicoNome || editingName ? (
@@ -1384,6 +1639,13 @@ export default function MecanicoCampoExterno() {
           </div>
         )}
       </main>
+
+      {/* Pop-Up Sonoro Automático a cada Liberação ou Novo Direcionamento */}
+      <LiveEquipmentAlertModal
+        alertEvent={alertQueue[0] || null}
+        queueCount={alertQueue.length}
+        onDismiss={() => setAlertQueue((prev) => prev.slice(1))}
+      />
     </div>
   );
 }

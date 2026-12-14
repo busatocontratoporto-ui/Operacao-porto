@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
+import {
+  LS_EXTERNAL_PWA_ROUTE_KEY,
+  isRunningAsInstalledApp,
+} from '@/lib/pwa-alert-engine';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { motion } from 'framer-motion';
@@ -13,6 +17,7 @@ import loginBg from '@/assets/login-bg.jpg';
 
 export default function Login() {
   const { user, loading: authLoading } = useAuth();
+  const [searchParams] = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -28,6 +33,23 @@ export default function Login() {
     );
   }
   if (user) return <Navigate to="/" replace />;
+
+  // Se foi instalado como App Android a partir de um link externo de trabalho (/mecanico-campo ou /status-equipamentos),
+  // abre direto na tela de trabalho sem cair na tela de login administrativo.
+  if (isRunningAsInstalledApp() && searchParams.get('erp') !== '1') {
+    try {
+      const savedExternal = localStorage.getItem(LS_EXTERNAL_PWA_ROUTE_KEY);
+      if (
+        savedExternal &&
+        (savedExternal.startsWith('/mecanico-campo/') ||
+          savedExternal.startsWith('/status-equipamentos/'))
+      ) {
+        return <Navigate to={savedExternal} replace />;
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   async function handleForgotPassword() {
     const cleanEmail = email.trim();
@@ -67,6 +89,11 @@ export default function Login() {
       toast.error('E-mail ou senha incorretos.');
       setLoading(false);
     } else {
+      try {
+        localStorage.removeItem(LS_EXTERNAL_PWA_ROUTE_KEY);
+      } catch {
+        // ignore
+      }
       window.location.replace('/');
     }
   }
