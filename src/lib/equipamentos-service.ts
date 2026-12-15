@@ -1,7 +1,11 @@
 import * as XLSX from 'xlsx-js-style';
 import { supabase } from '@/integrations/supabase/client';
 import { FROTA_PORTO_SEED, type FrotaPortoSeedItem } from '@/lib/frota-porto-seed';
-import type { RegistroOperacional } from '@/lib/busato-service';
+import {
+  resolveLinhaAtendimentoForRecord,
+  CONTRACTUAL_SERVICE_LINES,
+  type RegistroOperacional,
+} from '@/lib/busato-service';
 import {
   getCycleKeyForDate,
   getCycleByKey,
@@ -828,6 +832,8 @@ export interface EquipamentoReliabilityRow {
   horasParadoAtual: number;
   ultimoOperadorCCO: string;
   operadoresCCO: string[];
+  linhasAtendidasCCO: string[];
+  linhaTitularContrato: string;
   // Pilar 2: Medição Porto (Demanda & Atendimento por Placa)
   hasMedicaoData: boolean;
   linhasAtendimentoMedicao: number;
@@ -980,17 +986,39 @@ export function computeFleetReliability(
 ): FleetReliabilityDashboard {
   const todayIso = new Date().toISOString().slice(0, 10);
 
-  // Indexa registros do CCO por placa normalizada
+  // Indexa registros do CCO apenas pela placa EFETIVA que realizou o atendimento (evita duplicar turno em titular + reserva)
+  // e também indexa diretamente por TAG Contratual (QQP) para vincular 100% cada Linha de Atendimento (ex: CAMINHÃO BASCULANTE 6M³ - MFE_01)
   const ccoByPlate = new Map<string, RegistroOperacional[]>();
+  const ccoByQqp = new Map<string, RegistroOperacional[]>();
+
   for (const reg of ccoRegistros) {
-    const keys = [
-      normalizePlateKey(reg.placaPrincipal),
-      normalizePlateKey(reg.placaReserva),
-    ].filter(Boolean);
-    for (const k of keys) {
-      const arr = ccoByPlate.get(k) || [];
+    if (reg.statusCodigo === 'CANCELADA') continue;
+    const resTrim = String(reg.placaReserva || '').trim().toUpperCase();
+    const usaRes =
+      (Boolean(reg.houveTrocaEquipamento) || Boolean(resTrim)) &&
+      !['', 'NULL', 'A DEFINIR', 'S/PLACA'].includes(resTrim);
+    const effectivePlate = usaRes ? resTrim : reg.placaPrincipal;
+    const effKey = normalizePlateKey(effectivePlate);
+    if (effKey && !['ADEFINIR', 'SPLACA'].includes(effKey)) {
+      const arr = ccoByPlate.get(effKey) || [];
       arr.push(reg);
-      ccoByPlate.set(k, arr);
+      ccoByPlate.set(effKey, arr);
+    }
+
+    const resolvedLine = resolveLinhaAtendimentoForRecord(reg);
+    if (resolvedLine.tagContrato) {
+      const qKey = resolvedLine.tagContrato.trim().toUpperCase();
+      const qList = ccoByQqp.get(qKey) || [];
+      qList.push(reg);
+      ccoByQqp.set(qKey, qList);
+    }
+  }
+
+  const titularLineByPlate = new Map<string, string>();
+  for (const spec of CONTRACTUAL_SERVICE_LINES) {
+    const tk = normalizePlateKey(spec.placaTitular);
+    if (tk && !titularLineByPlate.has(tk)) {
+      titularLineByPlate.set(tk, spec.linhaNome);
     }
   }
 
@@ -1057,9 +1085,12 @@ export function computeFleetReliability(
     let ultimoOperadorCCO = '';
     let ccoParadaAberta = false;
     const operadoresCCOMap = new Map<string, string>();
+    const linhasAtendidasSet = new Set<string>();
     const falhasDetalhadas: EquipamentoFalhaDetalhe[] = [];
 
     for (const r of ccoList) {
+      const rl = resolveLinhaAtendimentoForRecord(r);
+      if (rl.linhaNome) linhasAtendidasSet.add(rl.linhaNome);
       ccoProg += Number(r.horasProgramadas) || 10.5;
       const hc = Number(r.horasCorretiva) || 0;
       ccoCorr += hc;
@@ -1313,6 +1344,9 @@ export function computeFleetReliability(
       horasParadoAtual,
       ultimoOperadorCCO,
       operadoresCCO,
+      linhasAtendidasCCO: Array.from(linhasAtendidasSet),
+      linhaTitularContrato:
+        titularLineByPlate.get(pKey) || (tKey ? titularLineByPlate.get(tKey) : '') || '',
       hasMedicaoData,
       linhasAtendimentoMedicao: medList.length,
       diasAtendidosMedicao: medDates.size,
@@ -1534,20 +1568,32 @@ export function computeFleetReliability(
   const byContratoQqp: ContratoQqpAnaliseRow[] = (medicaoData?.memoriaRows || []).map((m) => {
     const qk = m.tipoQqp.trim().toUpperCase();
     const lList = medicaoByQqp.get(qk) || [];
+    const ccoLineRegs = ccoByQqp.get(qk) || [];
     const placasSet = new Set<string>();
-    const matchedRows = new Map<number, EquipamentoReliabilityRow>();
+
     for (const l of lList) {
       const pClean = String(l.placaTag || '').trim().toUpperCase();
       if (pClean) placasSet.add(pClean);
-      const rMatch = rowByNormPlate.get(normalizePlateKey(pClean));
-      if (rMatch) matchedRows.set(rMatch.equipamento.id, rMatch);
     }
 
-    const rArr = Array.from(matchedRows.values());
-    const turnosCCO = rArr.reduce((s, r) => s + r.turnosOperadosCCO, 0);
-    const falhasCCO = rArr.reduce((s, r) => s + r.qtdFalhas, 0);
-    const hpCCO = rArr.reduce((s, r) => s + r.horasProgramadas, 0);
-    const hcCCO = rArr.reduce((s, r) => s + r.horasParadaCorretiva, 0);
+    let falhasCCO = 0;
+    let hpCCO = 0;
+    let hcCCO = 0;
+    for (const cr of ccoLineRegs) {
+      const pRes = String(cr.placaReserva || '').trim().toUpperCase();
+      const pEff =
+        pRes && !['NULL', 'A DEFINIR', 'S/PLACA'].includes(pRes)
+          ? pRes
+          : String(cr.placaPrincipal || '').trim().toUpperCase();
+      if (pEff && !['A DEFINIR', 'S/PLACA'].includes(pEff)) {
+        placasSet.add(pEff);
+      }
+      hpCCO += Number(cr.horasProgramadas) || 10.5;
+      hcCCO += Number(cr.horasCorretiva) || 0;
+      falhasCCO += Array.isArray(cr.corretivas) ? cr.corretivas.length : 0;
+    }
+
+    const turnosCCO = ccoLineRegs.length;
     const dfCcoPct =
       hpCCO > 0 ? Number((Math.max(0, (hpCCO - hcCCO) / hpCCO) * 100).toFixed(2)) : null;
 

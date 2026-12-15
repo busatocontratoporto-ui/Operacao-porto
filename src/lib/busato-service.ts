@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { FROTA_PORTO_SEED } from "./frota-porto-seed";
 import {
   buildAndDownloadStyledExecutiveExcel,
   buildAndDownloadStyledBoletimExcel,
@@ -790,7 +791,7 @@ export function filterRegistrosList(
   });
 }
 
-interface ContractualLineSpec {
+export interface ContractualLineSpec {
   ordem: number;
   tagContrato: string;
   linhaNome: string;
@@ -800,7 +801,7 @@ interface ContractualLineSpec {
   placaReserva?: string;
 }
 
-const CONTRACTUAL_SERVICE_LINES: ContractualLineSpec[] = [
+export const CONTRACTUAL_SERVICE_LINES: ContractualLineSpec[] = [
   { ordem: 1, tagContrato: "BUSATO_CAMINHÃO BASCULANTE 6M³ - MFE - TERCEIROS_01", linhaNome: "CAMINHÃO BASCULANTE 6M³ - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "TOR0C66" },
   { ordem: 2, tagContrato: "BUSATO_CAMINHÃO BROOK - MFE - TERCEIROS_01", linhaNome: "CAMINHÃO BROOK - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "PPG9G09" },
   { ordem: 3, tagContrato: "BUSATO_CAMINHÃO PIPA ASPERSÃO - MFE - TERCEIROS_01", linhaNome: "CAMINHÃO PIPA ASPERSÃO - MFE_01", setor: "MFE", regimeHoras: 12, placaTitular: "TOM6D10" },
@@ -993,6 +994,139 @@ export function resolveLinhaAtendimentoForRecord(r: RegistroOperacional): {
     modalidade: "HABITUAL",
     setor: r.setor || "MFE",
     regimeHoras: r.regimeHoras || 12,
+  };
+}
+
+const FROTA_FAMILIA_BY_KEY: Map<string, string> = (() => {
+  const m = new Map<string, string>();
+  for (const item of FROTA_PORTO_SEED) {
+    for (const raw of [item.placa, item.placaOriginal, item.teTag]) {
+      const k = normalizePlateCode(raw);
+      if (k && item.tipoFamiliaCCO) m.set(k, item.tipoFamiliaCCO);
+    }
+  }
+  return m;
+})();
+
+export function inferFamiliaEsperadaDaLinha(
+  linhaNomeOuEquip: string,
+  tipoEquipFallback?: string
+): string {
+  const s = `${linhaNomeOuEquip || ""} ${tipoEquipFallback || ""}`.toUpperCase();
+  if (s.includes("PIPA")) return "Caminhão Pipa";
+  if (s.includes("BROOK")) return "Caminhão Brook";
+  if (s.includes("BASCULANTE") || s.includes("CAÇAMBA") || s.includes("CACAMBA") || s.includes("16TON") || s.includes("6M")) {
+    return "Caminhão Caçamba";
+  }
+  if (s.includes("MINI CARR")) return "Mini Carregadeira";
+  if (s.includes("MINI ESCAV")) return "Mini Escavadeira";
+  if (s.includes("RETRO")) return "Retroescavadeira";
+  if (s.includes("PÁ CARREGADEIRA") || s.includes("PA CARREGADEIRA")) return "Pá Carregadeira";
+  if (s.includes("ESCAVADEIRA")) return "Escavadeira Hidráulica";
+  return "";
+}
+
+export function getFamiliaRealDaPlacaFrota(placa?: string | null): string {
+  const k = normalizePlateCode(placa);
+  if (!k || k === "ADEFINIR" || k === "SPLACA") return "";
+  return FROTA_FAMILIA_BY_KEY.get(k) || "";
+}
+
+export interface VinculoLinhaEquipamentoInfo {
+  linhaNome: string;
+  tagContrato: string;
+  modalidade: "HABITUAL" | "EVENTUAL";
+  placaTitularContrato: string;
+  placaReservaContrato: string;
+  placaAtendendo: string;
+  usaReservaNoTurno: boolean;
+  divergenteDaTitularSemReserva: boolean;
+  familiaEsperadaLinha: string;
+  familiaRealPlaca: string;
+  tipoIncompativel: boolean;
+  duplicadaEmOutrasLinhas: string[];
+  temConflito: boolean;
+}
+
+export function inspectLinhaEquipamentoAtendimento(
+  r: RegistroOperacional,
+  registrosMesmoDia?: RegistroOperacional[]
+): VinculoLinhaEquipamentoInfo {
+  const resolved = resolveLinhaAtendimentoForRecord(r);
+  const spec = resolved.tagContrato
+    ? CONTRACTUAL_SERVICE_LINES.find(
+        (s) => s.tagContrato.toUpperCase() === resolved.tagContrato.toUpperCase()
+      )
+    : undefined;
+
+  const reservaTrim = String(r.placaReserva || "").trim().toUpperCase();
+  const usaReservaNoTurno =
+    Boolean(reservaTrim) && !["NULL", "A DEFINIR", "S/PLACA"].includes(reservaTrim);
+  const placaAtendendo = (usaReservaNoTurno ? reservaTrim : String(r.placaPrincipal || "").trim().toUpperCase()) || "A DEFINIR";
+  const normAtendendo = normalizePlateCode(placaAtendendo);
+
+  const placaTitularContrato = spec?.placaTitular || "";
+  const placaReservaContrato = spec?.placaReserva || "";
+
+  const divergenteDaTitularSemReserva =
+    Boolean(placaTitularContrato) &&
+    !usaReservaNoTurno &&
+    Boolean(normAtendendo) &&
+    !["ADEFINIR", "SPLACA"].includes(normAtendendo) &&
+    normAtendendo !== normalizePlateCode(placaTitularContrato);
+
+  const familiaEsperadaLinha = inferFamiliaEsperadaDaLinha(resolved.linhaNome, r.tipoEquipamento);
+  const familiaRealPlaca = getFamiliaRealDaPlacaFrota(placaAtendendo);
+  const tipoIncompativel =
+    Boolean(familiaEsperadaLinha) &&
+    Boolean(familiaRealPlaca) &&
+    familiaEsperadaLinha.toUpperCase() !== familiaRealPlaca.toUpperCase();
+
+  const isNoite = String(r.horarioProgramadoApresentacao || "07:00") >= "18:00";
+  const duplicadaEmOutrasLinhas: string[] = [];
+
+  if (
+    registrosMesmoDia &&
+    normAtendendo &&
+    !["ADEFINIR", "SPLACA"].includes(normAtendendo) &&
+    r.statusApresentacao !== "NAO_APRESENTOU" &&
+    r.statusCodigo !== "CANCELADA"
+  ) {
+    for (const other of registrosMesmoDia) {
+      if (other.id === r.id) continue;
+      if (other.statusCodigo === "CANCELADA" || other.statusApresentacao === "NAO_APRESENTOU") {
+        continue;
+      }
+      const otherNoite = String(other.horarioProgramadoApresentacao || "07:00") >= "18:00";
+      if (otherNoite !== isNoite) continue;
+
+      const otherRes = String(other.placaReserva || "").trim().toUpperCase();
+      const otherUsaRes =
+        Boolean(otherRes) && !["NULL", "A DEFINIR", "S/PLACA"].includes(otherRes);
+      const otherPlate = otherUsaRes ? otherRes : String(other.placaPrincipal || "").trim().toUpperCase();
+      if (normalizePlateCode(otherPlate) === normAtendendo) {
+        const otherLinha = resolveLinhaAtendimentoForRecord(other).linhaNome;
+        if (!duplicadaEmOutrasLinhas.includes(otherLinha)) {
+          duplicadaEmOutrasLinhas.push(otherLinha);
+        }
+      }
+    }
+  }
+
+  return {
+    linhaNome: resolved.linhaNome,
+    tagContrato: resolved.tagContrato,
+    modalidade: resolved.modalidade,
+    placaTitularContrato,
+    placaReservaContrato,
+    placaAtendendo,
+    usaReservaNoTurno,
+    divergenteDaTitularSemReserva,
+    familiaEsperadaLinha,
+    familiaRealPlaca,
+    tipoIncompativel,
+    duplicadaEmOutrasLinhas,
+    temConflito: duplicadaEmOutrasLinhas.length > 0 || tipoIncompativel,
   };
 }
 
@@ -1756,6 +1890,7 @@ export function computeCorretivasDiaData(registros: RegistroOperacional[], dataS
   };
 
   for (const r of registrosDia) {
+    const vinculoLinha = inspectLinhaEquipamentoAtendimento(r, registrosDia);
     // 1. Paradas / Corretivas registradas durante o turno
     for (const c of r.corretivas || []) {
       const dur = Number(c.duracaoMin) || 0;
@@ -1785,6 +1920,8 @@ export function computeCorretivasDiaData(registros: RegistroOperacional[], dataS
         data: r.data,
         placa: r.placaPrincipal,
         placaReserva: r.placaReserva || null,
+        placaTitularContrato: vinculoLinha.placaTitularContrato,
+        linhaAtendimento: vinculoLinha.linhaNome,
         tipoEquipamento: r.tipoEquipamento,
         equipamentoNome: r.equipamentoNome,
         motorista: r.operador,
@@ -1842,6 +1979,8 @@ export function computeCorretivasDiaData(registros: RegistroOperacional[], dataS
           data: r.data,
           placa: r.placaPrincipal,
           placaReserva: r.placaReserva || null,
+          placaTitularContrato: vinculoLinha.placaTitularContrato,
+          linhaAtendimento: vinculoLinha.linhaNome,
           tipoEquipamento: r.tipoEquipamento,
           equipamentoNome: r.equipamentoNome,
           motorista: r.operador,
@@ -1874,6 +2013,8 @@ export function computeCorretivasDiaData(registros: RegistroOperacional[], dataS
         data: r.data,
         placa: r.placaPrincipal,
         placaReserva: r.placaReserva || null,
+        placaTitularContrato: vinculoLinha.placaTitularContrato,
+        linhaAtendimento: vinculoLinha.linhaNome,
         tipoEquipamento: r.tipoEquipamento,
         equipamentoNome: r.equipamentoNome,
         motorista: r.operador,

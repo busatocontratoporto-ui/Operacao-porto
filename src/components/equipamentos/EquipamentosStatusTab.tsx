@@ -820,6 +820,24 @@ export function EquipamentosStatusTab({
                         <div className="text-[10px] text-muted-foreground">
                           {eq.modelo} • {eq.turnoHabitual || '12h'}
                         </div>
+                        {row.linhasAtendidasCCO.length > 0 ? (
+                          <div
+                            className="text-[10px] font-semibold text-primary mt-0.5 truncate max-w-[230px]"
+                            title={`Linhas atendidas no CCO: ${row.linhasAtendidasCCO.join(' | ')}`}
+                          >
+                            📍 Atende: {row.linhasAtendidasCCO[0]}
+                            {row.linhasAtendidasCCO.length > 1
+                              ? ` (+${row.linhasAtendidasCCO.length - 1})`
+                              : ''}
+                          </div>
+                        ) : row.linhaTitularContrato ? (
+                          <div
+                            className="text-[10px] text-muted-foreground mt-0.5 truncate max-w-[230px]"
+                            title={`Placa titular contratual da linha ${row.linhaTitularContrato}`}
+                          >
+                            📌 Titular: {row.linhaTitularContrato}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
                         <span

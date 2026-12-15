@@ -1,7 +1,12 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBusato, formatBrDate, formatNumber } from "@/contexts/BusatoContext";
-import type { RegistroOperacional, CadastrosData } from "@/lib/busato-service";
+import {
+  inspectLinhaEquipamentoAtendimento,
+  type RegistroOperacional,
+  type CadastrosData,
+  type VinculoLinhaEquipamentoInfo,
+} from "@/lib/busato-service";
 import { AderenciaLinhaAtendimentoCard } from "./AderenciaLinhaAtendimentoCard";
 import { ProgramacaoLimpezaModal } from "./ProgramacaoLimpezaModal";
 import {
@@ -1276,8 +1281,8 @@ export function CorretivasDiaView() {
               <thead>
                 <tr>
                   <th>DATA</th>
-                  <th>PLACA</th>
-                  <th>TIPO DE EQUIPAMENTO</th>
+                  <th>QUEM ATENDE (PLACA)</th>
+                  <th>LINHA DE ATENDIMENTO / TIPO</th>
                   <th>MOTORISTA / OPERADOR</th>
                   <th>LETRA</th>
                   <th>ÁREA</th>
@@ -1327,16 +1332,35 @@ export function CorretivasDiaView() {
                           >
                             {c.placaReserva || c.placa}
                           </span>
-                          {c.placaReserva && (
+                          {c.placaReserva ? (
                             <div style={{ marginTop: 3 }}>
                               <span className="badge badge-warning">
                                 🔄 Substituiu: {c.placa}
                               </span>
                             </div>
+                          ) : (
+                            c.placaTitularContrato &&
+                            String(c.placa || "")
+                              .replace(/[\s-]/g, "")
+                              .toUpperCase() !==
+                              String(c.placaTitularContrato)
+                                .replace(/[\s-]/g, "")
+                                .toUpperCase() && (
+                              <div style={{ marginTop: 3 }}>
+                                <span className="badge badge-info" style={{ fontSize: 9.5 }}>
+                                  📌 Titular linha: {c.placaTitularContrato}
+                                </span>
+                              </div>
+                            )
                           )}
                         </td>
-                        <td style={{ fontWeight: 700, fontSize: 11.5, whiteSpace: "nowrap" }}>
-                          {c.tipoEquipamento}
+                        <td style={{ whiteSpace: "nowrap" }}>
+                          <div style={{ fontWeight: 800, fontSize: 11.5, color: "var(--accent-blue)" }}>
+                            {c.linhaAtendimento || c.equipamentoNome || c.tipoEquipamento}
+                          </div>
+                          <div style={{ fontSize: 10.5, color: "var(--text-secondary)", fontWeight: 600 }}>
+                            {c.tipoEquipamento}
+                          </div>
                         </td>
                         <td style={{ fontSize: 11.5, fontWeight: 600, whiteSpace: "nowrap" }}>
                           {c.motorista}
@@ -1503,9 +1527,12 @@ export function CorretivasDiaView() {
                     </div>
 
                     <div>
-                      <h4 style={{ fontSize: 14, fontWeight: 800, color: "var(--text-primary)" }}>
-                        {c.tipoEquipamento}
+                      <h4 style={{ fontSize: 13.5, fontWeight: 800, color: "var(--accent-blue)" }}>
+                        {c.linhaAtendimento || c.equipamentoNome || c.tipoEquipamento}
                       </h4>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-secondary)" }}>
+                        Tipo: {c.tipoEquipamento}
+                      </div>
                       {c.placaReserva && (
                         <div style={{ marginTop: 4 }}>
                           <span className="badge badge-warning" style={{ fontWeight: 700 }}>
@@ -1804,6 +1831,20 @@ export function OperacaoDiariaView() {
     (r) => r.confirmacaoCampo?.confirmado
   ).length;
 
+  const vinculosById = useMemo(() => {
+    const m = new Map<number, VinculoLinhaEquipamentoInfo>();
+    for (const r of apontamentoRegistros) {
+      m.set(r.id, inspectLinhaEquipamentoAtendimento(r, apontamentoRegistros));
+    }
+    return m;
+  }, [apontamentoRegistros]);
+
+  const conflitosVinculoCount = useMemo(
+    () =>
+      apontamentoRegistros.filter((r) => Boolean(vinculosById.get(r.id)?.temConflito)).length,
+    [apontamentoRegistros, vinculosById]
+  );
+
   let lista = apontamentoRegistros.slice();
   if (filtroMesa === "AGUARDANDO_APRES")
     lista = lista.filter((r) => r.statusApresentacao === "AGUARDANDO");
@@ -1816,6 +1857,8 @@ export function OperacaoDiariaView() {
   else if (filtroMesa === "SEM_ALMOCO") lista = lista.filter((r) => !r.almoco);
   else if (filtroMesa === "CONFIRMADOS_CAMPO")
     lista = lista.filter((r) => r.confirmacaoCampo?.confirmado);
+  else if (filtroMesa === "CONFLITO_PLACA")
+    lista = lista.filter((r) => Boolean(vinculosById.get(r.id)?.temConflito));
 
   const termo = buscaMesa.trim().toUpperCase();
   if (termo) {
@@ -2027,6 +2070,20 @@ export function OperacaoDiariaView() {
           >
             🍽️ Pendentes de Almoço
           </button>
+          {conflitosVinculoCount > 0 && (
+            <button
+              className={`btn btn-xs ${
+                filtroMesa === "CONFLITO_PLACA" ? "btn-rose" : "btn-amber"
+              }`}
+              style={{ fontWeight: 800 }}
+              onClick={() =>
+                setFiltroMesa((prev) => (prev === "CONFLITO_PLACA" ? "TODOS" : "CONFLITO_PLACA"))
+              }
+              title="Existem placas duplicadas em mais de uma linha de atendimento no mesmo turno ou de tipo divergente da Frota Porto"
+            >
+              ⚠️ Conflito Placa / Tipo ({conflitosVinculoCount})
+            </button>
+          )}
           <input
             type="text"
             className="form-control"
@@ -2043,8 +2100,8 @@ export function OperacaoDiariaView() {
             <thead>
               <tr>
                 <th>Setor</th>
-                <th>Equipamento / OS (Clique p/ Editar)</th>
-                <th>Placa / Reserva</th>
+                <th>Linha de Atendimento / OS (Clique p/ Editar)</th>
+                <th>Quem Atende (Placa / Vínculo)</th>
                 <th>Motorista / Operador</th>
                 <th>Frente de Serviço</th>
                 <th>📍 Apresentação na Frente (Início)</th>
@@ -2080,10 +2137,13 @@ export function OperacaoDiariaView() {
                   const real = r.horarioApresentacao || "07:00";
                   const st = r.statusApresentacao || "NO_HORARIO";
 
+                  const vinc = vinculosById.get(r.id);
                   const rowStyle: React.CSSProperties = {
                     cursor: "pointer",
                     ...(r.temParadaAberta
                       ? { background: "rgba(244,63,94,0.09)" }
+                      : vinc?.duplicadaEmOutrasLinhas?.length
+                      ? { background: "rgba(245,158,11,0.12)" }
                       : r.statusApresentacao === "NAO_APRESENTOU"
                       ? { background: "rgba(244,63,94,0.05)", opacity: 0.85 }
                       : {}),
@@ -2102,23 +2162,60 @@ export function OperacaoDiariaView() {
                       <td>
                         <div
                           style={{
-                            fontWeight: 700,
+                            fontWeight: 800,
                             color: "var(--accent-blue)",
                             textDecoration: "underline dotted",
                           }}
                         >
-                          {r.equipamentoNome}
+                          {vinc?.linhaNome || r.equipamentoNome}
                         </div>
                         <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
                           {r.regimeHoras}h • OS: {r.ordemServico || "-"} • Resp: {r.responsavel}
+                          {vinc?.placaTitularContrato ? ` • Titular: ${vinc.placaTitularContrato}` : ""}
                         </div>
                       </td>
                       <td>
                         <span className="badge-plate">{r.placaReserva || r.placaPrincipal}</span>
-                        {r.placaReserva && (
+                        {r.placaReserva ? (
                           <div style={{ marginTop: 3 }}>
                             <span className="badge badge-warning">
                               🔄 Substituiu: {r.placaPrincipal}
+                            </span>
+                          </div>
+                        ) : (
+                          vinc?.divergenteDaTitularSemReserva && (
+                            <div style={{ marginTop: 3 }}>
+                              <span
+                                className="badge badge-info"
+                                style={{ fontSize: 9.5 }}
+                                title={`A placa titular contratual desta linha é ${vinc.placaTitularContrato}`}
+                              >
+                                📌 Titular linha: {vinc.placaTitularContrato}
+                              </span>
+                            </div>
+                          )
+                        )}
+                        {vinc && vinc.duplicadaEmOutrasLinhas.length > 0 && (
+                          <div style={{ marginTop: 3 }}>
+                            <span
+                              className="badge badge-danger"
+                              style={{ fontSize: 9.5, fontWeight: 800 }}
+                              title={`Esta mesma placa está alocada no mesmo turno em: ${vinc.duplicadaEmOutrasLinhas.join(
+                                ", "
+                              )}`}
+                            >
+                              ⛔ DUPLICADA c/ {vinc.duplicadaEmOutrasLinhas[0]}
+                            </span>
+                          </div>
+                        )}
+                        {vinc?.tipoIncompativel && (
+                          <div style={{ marginTop: 3 }}>
+                            <span
+                              className="badge badge-warning"
+                              style={{ fontSize: 9.5, fontWeight: 700 }}
+                              title={`Na Frota Porto esta placa é '${vinc.familiaRealPlaca}', mas a linha exige '${vinc.familiaEsperadaLinha}'`}
+                            >
+                              ⚠️ Frota: {vinc.familiaRealPlaca}
                             </span>
                           </div>
                         )}
