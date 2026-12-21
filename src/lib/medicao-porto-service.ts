@@ -265,12 +265,12 @@ export const DEFAULT_QQP_CATALOG: QqpContractItem[] = [
   { ordem: 12, tipoQqp: 'BUSATO_CAMINHÃO PIPA ASPERSÃO - MFE - TERCEIROS_05', turno: '24h', regimeDf: '24h', frente: 'MFE', grupo: 'PIPA ASPERSÃO 24h', valorEq: 15125.38, valorHr: 68.59, valorMo: 37485.27, valorHrCheia: 43211.70 },
   { ordem: 13, tipoQqp: 'BUSATO_CAMINHÃO PIPA ASPERSÃO - TPM - TERCEIROS_02', turno: '24h', regimeDf: '24h', frente: 'TPM', grupo: 'PIPA ASPERSÃO 24h', valorEq: 15125.38, valorHr: 68.59, valorMo: 37485.27, valorHrCheia: 43211.70 },
   { ordem: 14, tipoQqp: 'BUSATO_CAMINHÃO PIPA LIMPEZA - MFE - TERCEIROS_02', turno: '12h', regimeDf: '12h', frente: 'MFE', grupo: 'PIPA LIMPEZA', valorEq: 15125.38, valorHr: 68.59, valorMo: 18079.70, valorHrCheia: 21605.85 },
-  { ordem: 15, tipoQqp: 'BUSATO_CAMINHÃO PIPA ASPERSÃO VIAS - MFE - TERCEIROS_02', turno: '12h', regimeDf: '24h', frente: 'MFE', grupo: 'PIPA LIMPEZA', valorEq: 15125.38, valorHr: 68.59, valorMo: 19732.04, valorHrCheia: 25839.45 },
+  { ordem: 15, tipoQqp: 'BUSATO_CAMINHÃO PIPA ASPERSÃO VIAS - MFE - TERCEIROS_02', turno: '12h', regimeDf: '12h', frente: 'MFE', grupo: 'PIPA LIMPEZA', valorEq: 15125.38, valorHr: 68.59, valorMo: 19732.04, valorHrCheia: 25839.45 },
   { ordem: 16, tipoQqp: 'BUSATO_CAMINHÃO PIPA LIMPEZA - MFE - TERCEIROS_01', turno: '24h', regimeDf: '24h', frente: 'MFE', grupo: 'PIPA LIMPEZA 24h', valorEq: 15125.38, valorHr: 68.59, valorMo: 37485.27, valorHrCheia: 43211.70 },
   { ordem: 17, tipoQqp: 'BUSATO_CAMINHÃO PIPA LIMPEZA - TPM - TERCEIROS_01', turno: '24h', regimeDf: '24h', frente: 'TPM', grupo: 'PIPA LIMPEZA 24h', valorEq: 15125.38, valorHr: 68.59, valorMo: 37485.27, valorHrCheia: 43211.70 },
   { ordem: 18, tipoQqp: 'BUSATO_CAMINHÃO PIPA ASPERSÃO VIAS - MFE - TERCEIROS_01', turno: '24h', regimeDf: '24h', frente: 'MFE', grupo: 'PIPA LIMPEZA 24h', valorEq: 15125.38, valorHr: 68.59, valorMo: 19732.04, valorHrCheia: 25839.45 },
-  { ordem: 19, tipoQqp: 'BUSATO_MINI CARREGADEIRA 226B - MFE - TERCEIROS_02', turno: '24h', regimeDf: '12h', frente: 'MFE', grupo: 'MINI CARREGADEIRA 226B 24h', valorEq: 9037.57, valorHr: 86.40, valorMo: 37485.27, valorHrCheia: 43104.60 },
-  { ordem: 20, tipoQqp: 'BUSATO_MINI CARREGADEIRA 226B - TPM - TERCEIROS_01', turno: '24h', regimeDf: '12h', frente: 'TPM', grupo: 'MINI CARREGADEIRA 226B 24h', valorEq: 9037.57, valorHr: 86.40, valorMo: 64563.12, valorHrCheia: 21552.30 },
+  { ordem: 19, tipoQqp: 'BUSATO_MINI CARREGADEIRA 226B - MFE - TERCEIROS_02', turno: '24h', regimeDf: '24h', frente: 'MFE', grupo: 'MINI CARREGADEIRA 226B 24h', valorEq: 9037.57, valorHr: 86.40, valorMo: 37485.27, valorHrCheia: 43104.60 },
+  { ordem: 20, tipoQqp: 'BUSATO_MINI CARREGADEIRA 226B - TPM - TERCEIROS_01', turno: '24h', regimeDf: '24h', frente: 'TPM', grupo: 'MINI CARREGADEIRA 226B 24h', valorEq: 9037.57, valorHr: 86.40, valorMo: 64563.12, valorHrCheia: 21552.30 },
   { ordem: 21, tipoQqp: 'BUSATO_MINI CARREGADEIRA 226B - TPM - TERCEIROS_03', turno: '12h', regimeDf: '12h', frente: 'TPM', grupo: 'MINI CARREGADEIRA 226B', valorEq: 9037.57, valorHr: 86.40, valorMo: 35754.06, valorHrCheia: 54432.00 },
   { ordem: 22, tipoQqp: 'BUSATO_MINI CARREGADEIRA 226B - MFE - TERCEIROS_01', turno: '12h', regimeDf: '12h', frente: 'MFE', grupo: 'MINI CARREGADEIRA 226B', valorEq: 9037.57, valorHr: 86.40, valorMo: 35754.06, valorHrCheia: 54432.00 },
   { ordem: 23, tipoQqp: 'BUSATO_MINI CARREGADEIRA 226B - MFE - TERCEIROS_03', turno: '12h', regimeDf: '12h', frente: 'MFE', grupo: 'MINI CARREGADEIRA 226B', valorEq: 9037.57, valorHr: 86.40, valorMo: 17253.53, valorHrCheia: 27216.00 },
@@ -330,40 +330,61 @@ export interface BdLancamentoComputed extends BdLancamentoInput {
   horimetroDisponivel: number; // AI = (AE em horas) - AH
 }
 
-/** Subaba 3: BD Vale (Espelho da aba BD Real importada da Vale) */
+/** Subaba 3: BD Vale (Espelho completo de 34 colunas do MOB da Vale / BD Real) */
 export interface BdValeRow {
   id: string;
-  os: string; // A: OS (ex: 2026S31699)
-  tipo: string; // B: Spot / Habitual
+  // Seção 1: SOLICITAÇÃO (A..I)
+  os: string; // A: OS (ex: 2026S33834 ou 2026X36140)
+  tipo: string; // B: Spot / Extra / Habitual
   dono: string; // C: BUSATO
   ga: string; // D: Gerência Área
   gg: string; // E: Gerência Geral
-  dataProg: string; // F: YYYY-MM-DD
-  horaInicioProg: string; // G: HH:MM
-  horaFimProg: string; // H: HH:MM
-  duracaoProgMin: number; // I: minutos programados
+  dataSolic?: string; // F: YYYY-MM-DD
+  horaInicioSolic?: string; // G: HH:MM
+  horaFimSolic?: string; // H: HH:MM
+  duracaoSolicMin?: number; // I: minutos solicitados (janela bruta antes de fracionar)
+  // Seção 2: BASELINE (J..T)
   semana: string; // J
+  dataBase?: string; // K: YYYY-MM-DD
+  horaInicioBase?: string; // L: HH:MM
+  horaFimBase?: string; // M: HH:MM
+  duracaoBaseMin?: number; // N: minutos baseline
   inicioLibParcial?: string; // O
   fimLibParcial?: string; // P
   duracaoLibParcialMin: number; // Q
   responsavelLibParcial?: string; // R
   justificativaLibParcial?: string; // S
-  equipamento: string; // T / Y: BUSATO_...
+  equipamentoBase?: string; // T: BUSATO_...
+  // Seção 3: PROGRAMAÇÃO OFICIAL MOB (U..Y)
+  dataProg: string; // U: YYYY-MM-DD
+  horaInicioProg: string; // V: HH:MM
+  horaFimProg: string; // W: HH:MM
+  duracaoProgMin: number; // X: minutos programados reais da O.S.
+  equipamento: string; // Y (fallback T): BUSATO_...
+  // Seção 4: EXECUÇÃO (Z..AE)
   dataExec: string; // Z: YYYY-MM-DD
   inicioExec: string; // AA: HH:MM
   fimExec: string; // AB: HH:MM
-  duracaoExecMin: number; // AC: minutos executados
+  duracaoExecMin: number; // AC: minutos executados brutos
   aderenciaStatus: string; // AD: "Sim" | "Não" | "Liberada"
-  intersecaoPct: number; // AE (0..1)
+  intersecaoPct: number; // AE: Aderência Tarefas (0..1)
+  // Seção 5 & 6: OPERAÇÃO & OM (AF..AH)
+  responsavelOperacao?: string; // AF
   aderenciaRatio: number; // AG (0..1, ex: 1.0 = 100%, 0.9524 = 95.24%)
+  hasAderenciaValor?: boolean; // true se AG preenchido pela Vale (mesmo 0,00%); false se AG em branco
+  om?: string; // AH
+  mobParserVersion?: number; // 2 = parser completo 34 colunas MOB Vale
 }
 
+export type MobSemApontamentoMode = 'OFICIAL_AG' | 'RIGOROSO_PERDA';
+
 export interface DfCycleParams {
-  diasMedicaoOverride?: number | null; // null = usa dias reais do ciclo 21..20 (ex: 31)
+  diasMedicaoOverride?: number | null; // null = usa dias reais do ciclo 21..20 (ex: 30 ou 31)
   horasTurnoMin: number; // padrão 630 (10:30)
   preventivaMfeMin: number; // padrão 240 (04:00)
   preventivaTpmMin: number; // padrão 240 (04:00)
   fonteAderenciaMemoria: 'BUSATO' | 'VALE';
+  modoSemApontamentoVale?: MobSemApontamentoMode; // OFICIAL_AG = ignora AG em branco; RIGOROSO_PERDA = conta AG em branco como perda
 }
 
 export interface QqpCycleOverride {
@@ -407,6 +428,7 @@ export function createEmptyCyclePayload(cycleKey: string): MedicaoPortoCyclePayl
       preventivaMfeMin: 240, // 04:00
       preventivaTpmMin: 240, // 04:00
       fonteAderenciaMemoria: 'BUSATO',
+      modoSemApontamentoVale: 'OFICIAL_AG',
     },
     qqpOverrides: {},
     itensComplementares: [
@@ -703,24 +725,119 @@ export function computeDfTable(
 }
 
 // ============================================================================
-// MOTOR DE CÁLCULO 3: CONCILIAÇÃO BD (BUSATO) x BD VALE (BD REAL)
+// MOTOR DE CÁLCULO 3: AUDITORIA, ADERÊNCIA E CONCILIAÇÃO MOB DA VALE (BD REAL)
 // ============================================================================
+
+export type MobOsClassificacao =
+  | 'INTEGRAL_100'
+  | 'PARCIAL'
+  | 'GLOSA_ZERO'
+  | 'SEM_APONTAMENTO_VALE'
+  | 'LIBERADA';
+
+export interface CcoReconciliationRef {
+  id: number;
+  data: string;
+  ordemServico: string;
+  tagContrato: string;
+  linhaNome: string;
+  placaAtendendo: string;
+  placaTitular: string;
+  placaReserva?: string | null;
+  operador: string;
+  frenteServico: string;
+  horarioInicio: string;
+  isNoite: boolean;
+  horasProgramadasMin: number;
+  perdaMin: number;
+  horasAtendidasMin: number;
+  statusApresentacao: string;
+  resumoOcorrencia: string;
+}
+
+export interface CcoLinhaSummaryRef {
+  tipoQqp: string;
+  turnosCount: number;
+  perdasCcoMin: number;
+  aderenciaCcoRatio: number;
+  placasResumo: string;
+}
+
+export interface MobOsEvaluatedRow extends BdValeRow {
+  linhaNomeCurto: string;
+  modalidadeLinha: 'HABITUAL' | 'EXTRA_EVENTUAL';
+  classificacaoMob: MobOsClassificacao;
+  hasAgPreenchido: boolean;
+  execReconhecidaMin: number; // Horas efetivamente reconhecidas pela Vale na janela [V..W]
+  perdaConfirmadaMin: number; // Perda em O.S. com AG preenchido (Glosa 0% ou Parcial)
+  pendenteSemApontamentoMin: number; // Horas em Atendimento=Não com AG em branco
+  atrasoInicioMin: number; // AA > V
+  saidaAntecipadaMin: number; // AB < W
+  paradaInternaMin: number; // (AB - AA) - AC > 0
+  excedenteForaJanelaMin: number; // AC > execReconhecidaMin (operou fora da janela da O.S.)
+  temDivergenciaBaseProg: boolean;
+  isOsFracionada: boolean;
+  isExecMaiorQueProg: boolean;
+  diagnosticoCurto: string;
+  ccoPlaca?: string;
+  ccoOperador?: string;
+  ccoPerdaMin?: number;
+  ccoExecMin?: number;
+  ccoResumo?: string;
+  contestavel: boolean;
+  motivoContestacao: string;
+}
 
 export interface ValeEquipmentComparison {
   ordem: number;
   tipoQqp: string;
+  linhaNomeCurto: string;
+  turno: '12h' | '24h';
+  modalidade: 'HABITUAL' | 'EXTRA_EVENTUAL';
   frente: 'MFE' | 'TPM';
   grupo: string;
   osCountBusato: number;
   osCountVale: number;
+  diasCobertosVale: number;
+  diasEsperadosCiclo: number;
+  diasFaltantesVale: string[];
+  diasPreventiva1hCount: number;
+  osFracionadasCount: number;
+  osIntegral100Count: number;
+  osParcialCount: number;
+  osGlosaZeroCount: number;
+  osSemApontamentoCount: number;
+  horasSolicValeMin: number;
   horasProgValeMin: number;
-  horasExecValeMin: number;
+  horasProgApontadasMin: number;
+  horasExecBrutaValeMin: number;
+  horasExecValeMin: number; // Horas reconhecidas pela Vale (X * AG)
   horasLibParcialValeMin: number;
-  perdasValeMin: number;
+  perdasConfirmadasValeMin: number; // Perda apenas nas O.S. fechadas (AG preenchido)
+  horasSemApontamentoValeMin: number; // Horas nas O.S. Não com AG em branco
+  perdasValeMin: number; // Perda ativa conforme modoSemApontamento selecionado
+  metaContratualMin: number;
+  limitePerda5PctMin: number;
+  saldoFranquia95ValeMin: number; // Positivo = folga p/ 95%; Negativo = estourou franquia (glosa)
   perdasBusatoMin: number;
   aderenciaBusatoRatio: number;
-  aderenciaValeCalculadaRatio: number | null;
-  deltaAderenciaPctPoints: number; // (Busato - Vale) em p.p.
+  ccoTurnosCount: number;
+  perdasCcoMin: number;
+  aderenciaCcoRatio: number | null;
+  placasCcoResumo: string;
+  fonteInternaAtiva: 'BD' | 'CCO' | 'SEM_DADOS';
+  perdasInternasAtivasMin: number;
+  aderenciaInternaAtivaRatio: number;
+  aderenciaMobDiretaOficialRatio: number | null; // Σ ExecReconhecida / Σ ProgApontada
+  aderenciaDfOficialRatio: number | null; // (Meta - PerdasConfirmadas) / Meta
+  aderenciaDfRigorosaRatio: number | null; // (Meta - (PerdasConfirmadas + SemApontamento)) / Meta
+  aderenciaValeCalculadaRatio: number | null; // Aderência ativa conforme modoSemApontamento
+  qntAderenciaMedicaoVale: number; // >= 95% => 1.000; < 95% => aderência
+  abaixoMeta95Vale: boolean;
+  deltaAderenciaPctPoints: number; // (Interna Ativa - Vale Ativa) em p.p.
+  progValePorDiaMin: Record<string, number>;
+  perdasValePorDiaMin: Record<string, number>;
+  semApontamentoPorDiaMin: Record<string, number>;
 }
 
 export interface OsReconciliationRow {
@@ -728,18 +845,75 @@ export interface OsReconciliationRow {
   osTokens: string[];
   osDisplay: string;
   data: string;
+  horarioProgVale: string;
+  horarioExecVale: string;
   equipamento: string;
+  linhaNomeCurto: string;
+  modalidadeLinha: 'HABITUAL' | 'EXTRA_EVENTUAL';
+  fonteInterna: 'BD' | 'CCO' | 'BD+CCO' | 'NENHUMA';
   placaBusato: string;
+  operadorBusato: string;
   horasBusatoTotalMin: number;
   horasBusatoExecMin: number;
   perdaBusatoMin: number;
   horasValeProgMin: number;
+  horasValeExecBrutaMin: number;
   horasValeExecMin: number;
   perdaValeMin: number;
+  pendenteSemApontamentoMin: number;
   aderenciaValeStatus: string;
+  aderenciaValeRatio: number | null;
+  classificacaoMob: MobOsClassificacao;
   justificativaVale: string;
-  diffExecMin: number; // Busato Exec - Vale Exec
-  statusConciliacao: 'OK' | 'DIVERGENCIA_HORAS' | 'SO_VALE' | 'SO_BUSATO';
+  diagnosticoVale: string;
+  diffExecMin: number; // Busato/CCO Exec - Vale Exec
+  contestavel: boolean;
+  motivoContestacao: string;
+  statusConciliacao: 'OK' | 'DIVERGENCIA_HORAS' | 'SEM_APONTAMENTO_VALE' | 'SO_VALE' | 'SO_BUSATO';
+}
+
+export interface MobValeSummaryMetrics {
+  isLegacyValeParse: boolean;
+  modoSemApontamento: MobSemApontamentoMode;
+  totalRows: number;
+  spotRowsCount: number;
+  extraRowsCount: number;
+  habitualLinesCount: number;
+  extraLinesCount: number;
+  datasCobertasCount: number;
+  totalProgHabitualMin: number;
+  totalExecReconhecidaHabitualMin: number;
+  totalPerdaConfirmadaHabitualMin: number;
+  totalSemApontamentoHabitualMin: number;
+  totalProgExtraMin: number;
+  totalExecExtraMin: number;
+  mediaAderenciaValeOficialRatio: number | null;
+  mediaAderenciaValeRigorosaRatio: number | null;
+  mediaAderenciaValeAtivaRatio: number | null;
+  mediaAderenciaInternaAtivaRatio: number;
+  fonteInternaPredominante: 'BD' | 'CCO' | 'SEM_DADOS';
+  linhasNaMeta95AtivaCount: number;
+  linhasAbaixo95AtivaCount: number;
+  linhasNaMeta95OficialCount: number;
+  linhasAbaixo95OficialCount: number;
+  linhasAbaixo95RigorosaCount: number;
+  osIntegral100Count: number;
+  osParcialCount: number;
+  osGlosaZeroCount: number;
+  osSemApontamentoCount: number;
+  osLiberadaCount: number;
+  osExecMaiorProgCount: number;
+  osBaseDiffProgCount: number;
+  osFracionadasCount: number;
+  osContestaveisCount: number;
+}
+
+export function formatShortQqpLabel(tipoQqp: string): string {
+  return String(tipoQqp || '')
+    .replace(/^BUSATO_/i, '')
+    .replace(/\s*-\s*TERCEIROS/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function extractOsTokens(rawOs: string): string[] {
@@ -752,16 +926,301 @@ export function extractOsTokens(rawOs: string): string[] {
   return clean ? [clean] : [];
 }
 
+function isNightClock(hhmm?: string): boolean {
+  const m = parseClockTimeToMinutes(hhmm);
+  if (m === null) return false;
+  return m >= 18 * 60 || m < 6 * 60;
+}
+
 export function computeValeComparison(
   catalog: QqpContractItem[],
   lancamentos: BdLancamentoComputed[],
   bdVale: BdValeRow[],
-  dfRows: DfEquipmentRow[]
+  dfRows: DfEquipmentRow[],
+  options?: {
+    cycle?: MedicaoCycle;
+    modoSemApontamento?: MobSemApontamentoMode;
+    ccoRecords?: CcoReconciliationRef[];
+    ccoByQqp?: Record<string, CcoLinhaSummaryRef>;
+  }
 ): {
   byEquipment: ValeEquipmentComparison[];
   byOs: OsReconciliationRow[];
+  evaluatedMobRows: MobOsEvaluatedRow[];
+  summary: MobValeSummaryMetrics;
   valeAderenciaMap: Record<string, number>;
 } {
+  const modoSemApontamento: MobSemApontamentoMode =
+    options?.modoSemApontamento || 'OFICIAL_AG';
+  const cycleDates = options?.cycle?.dates || [];
+  const ccoRecords = options?.ccoRecords || [];
+  const ccoByQqp = options?.ccoByQqp || {};
+
+  const habitualKnownSet = new Set(
+    DEFAULT_QQP_CATALOG.map((c) => c.tipoQqp.trim().toUpperCase())
+  );
+
+  // Detecta se os registros salvos vieram do parser legado v1 (antes da leitura da seção PROGRAMAÇÃO U..Y)
+  const isLegacyValeParse =
+    bdVale.length > 0 && bdVale.some((v) => v.mobParserVersion !== 2);
+
+  // Indexa CCO por token de OS e por (Data + TagContrato + Turno)
+  const ccoByOsToken = new Map<string, CcoReconciliationRef[]>();
+  const ccoByDateTagShift = new Map<string, CcoReconciliationRef[]>();
+  for (const cr of ccoRecords) {
+    for (const tk of extractOsTokens(cr.ordemServico)) {
+      const arr = ccoByOsToken.get(tk) || [];
+      arr.push(cr);
+      ccoByOsToken.set(tk, arr);
+    }
+    if (cr.data && cr.tagContrato) {
+      const shiftFlag = cr.isNoite ? 'N' : 'D';
+      const dKey = `${cr.data}|${cr.tagContrato.trim().toUpperCase()}|${shiftFlag}`;
+      const arr = ccoByDateTagShift.get(dKey) || [];
+      arr.push(cr);
+      ccoByDateTagShift.set(dKey, arr);
+    }
+  }
+
+  // Conta quantas O.S. existem no mesmo (Equipamento + Data + Período Dia/Noite) p/ detectar fracionamento de turno
+  const shiftOsCountMap = new Map<string, number>();
+  for (const v of bdVale) {
+    const eqKey = (v.equipamento || '').trim().toUpperCase();
+    const dt = v.dataProg || v.dataExec || '';
+    const shiftFlag = isNightClock(v.horaInicioProg) ? 'N' : 'D';
+    const sk = `${eqKey}|${dt}|${shiftFlag}`;
+    shiftOsCountMap.set(sk, (shiftOsCountMap.get(sk) || 0) + 1);
+  }
+
+  // 1. Avalia linha a linha as 1.611 O.S. do MOB da Vale com decomposição exata de perdas
+  const evaluatedMobRows: MobOsEvaluatedRow[] = bdVale.map((vr) => {
+    const eqUpper = (vr.equipamento || '').trim().toUpperCase();
+    const modalidadeLinha: 'HABITUAL' | 'EXTRA_EVENTUAL' =
+      habitualKnownSet.has(eqUpper) && String(vr.tipo || 'Spot').trim().toUpperCase() !== 'EXTRA'
+        ? 'HABITUAL'
+        : habitualKnownSet.has(eqUpper)
+        ? 'HABITUAL'
+        : 'EXTRA_EVENTUAL';
+
+    const statusNorm = (vr.aderenciaStatus || '').trim().toUpperCase();
+    const isNao = statusNorm === 'NÃO' || statusNorm === 'NAO';
+    const isLiberada =
+      statusNorm === 'LIBERADA' ||
+      (vr.duracaoProgMin > 0 && (vr.duracaoLibParcialMin || 0) >= vr.duracaoProgMin);
+
+    const hasAgPreenchido =
+      vr.hasAderenciaValor !== undefined
+        ? Boolean(vr.hasAderenciaValor)
+        : !(isNao && !vr.inicioExec && !vr.fimExec && vr.duracaoExecMin === 0 && vr.aderenciaRatio === 0 && vr.mobParserVersion === 2);
+
+    const progMin = Math.max(0, vr.duracaoProgMin || 0);
+    const execBrutaMin = Math.max(0, vr.duracaoExecMin || 0);
+    const agRatio = Math.max(0, Math.min(1, Number(vr.aderenciaRatio) || 0));
+
+    let classificacaoMob: MobOsClassificacao = 'INTEGRAL_100';
+    let execReconhecidaMin = progMin;
+    let perdaConfirmadaMin = 0;
+    let pendenteSemApontamentoMin = 0;
+
+    if (isLiberada) {
+      classificacaoMob = 'LIBERADA';
+      execReconhecidaMin = progMin;
+    } else if (isNao && !hasAgPreenchido) {
+      classificacaoMob = 'SEM_APONTAMENTO_VALE';
+      execReconhecidaMin = 0;
+      pendenteSemApontamentoMin = progMin;
+    } else if (isNao || (hasAgPreenchido && agRatio === 0)) {
+      classificacaoMob = 'GLOSA_ZERO';
+      execReconhecidaMin = 0;
+      perdaConfirmadaMin = progMin;
+    } else {
+      // Quando AG está preenchido, a Vale reconhece exatamente round(Prog * AG) (limitando à janela programada V..W)
+      execReconhecidaMin = hasAgPreenchido
+        ? Math.min(progMin, Math.round(progMin * agRatio))
+        : Math.min(progMin, execBrutaMin);
+      perdaConfirmadaMin = Math.max(0, progMin - execReconhecidaMin);
+      classificacaoMob = perdaConfirmadaMin > 0 ? 'PARCIAL' : 'INTEGRAL_100';
+    }
+
+    // Decomposição da perda parcial (Atraso Início vs Saída Antecipada vs Parada Interna)
+    const vClock = parseClockTimeToMinutes(vr.horaInicioProg);
+    const wClock = parseClockTimeToMinutes(vr.horaFimProg);
+    const aaClock = parseClockTimeToMinutes(vr.inicioExec);
+    const abClock = parseClockTimeToMinutes(vr.fimExec);
+
+    let atrasoInicioMin = 0;
+    let saidaAntecipadaMin = 0;
+    let paradaInternaMin = 0;
+
+    if (!isNao && !isLiberada && vClock !== null && wClock !== null && aaClock !== null && abClock !== null) {
+      const effW = wClock < vClock ? wClock + 1440 : wClock;
+      const effAA = aaClock < vClock - 360 ? aaClock + 1440 : aaClock;
+      const effAB = abClock < effAA ? abClock + 1440 : abClock;
+
+      atrasoInicioMin = Math.max(0, effAA - vClock);
+      saidaAntecipadaMin = Math.max(0, effW - effAB);
+      const spanExec = Math.max(0, effAB - effAA);
+      paradaInternaMin = Math.max(0, spanExec - execBrutaMin);
+    }
+
+    const excedenteForaJanelaMin = Math.max(0, execBrutaMin - execReconhecidaMin);
+
+    const solicMin = vr.duracaoSolicMin ?? progMin;
+    const baseMin = vr.duracaoBaseMin ?? progMin;
+    const dt = vr.dataProg || vr.dataExec || '';
+    const shiftFlag = isNightClock(vr.horaInicioProg) ? 'N' : 'D';
+    const shiftCount = shiftOsCountMap.get(`${eqUpper}|${dt}|${shiftFlag}`) || 1;
+
+    const isOsFracionada = Math.abs(solicMin - progMin) > 1 || shiftCount > 1;
+    const isExecMaiorQueProg = execBrutaMin > progMin + 1;
+    const temDivergenciaBaseProg =
+      vr.mobParserVersion === 2 &&
+      (Math.abs(baseMin - progMin) > 1 ||
+        Boolean(vr.horaInicioBase && vr.horaInicioProg && vr.horaInicioBase !== vr.horaInicioProg) ||
+        Boolean(vr.horaFimBase && vr.horaFimProg && vr.horaFimBase !== vr.horaFimProg) ||
+        Boolean(vr.dataBase && vr.dataProg && vr.dataBase !== vr.dataProg) ||
+        Boolean(vr.equipamentoBase && vr.equipamento && vr.equipamentoBase !== vr.equipamento));
+
+    // Pareamento automático com CCO Operacional para enriquecer auditoria/contestação
+    const osTokens = extractOsTokens(vr.os);
+    let matchedCco: CcoReconciliationRef | undefined;
+    for (const tk of osTokens) {
+      const found = ccoByOsToken.get(tk);
+      if (found && found.length > 0) {
+        matchedCco = found[0];
+        break;
+      }
+    }
+    if (!matchedCco && dt && eqUpper) {
+      // Para madrugada 00:00..05:30, o turno noturno no CCO pode estar lançado na data anterior (19:00) ou na mesma data
+      const sameDayList = ccoByDateTagShift.get(`${dt}|${eqUpper}|${shiftFlag}`);
+      if (sameDayList && sameDayList.length > 0) {
+        matchedCco = sameDayList[0];
+      } else if (vClock !== null && vClock < 6 * 60) {
+        const dObj = new Date(`${dt}T12:00:00Z`);
+        if (!isNaN(dObj.getTime())) {
+          dObj.setUTCDate(dObj.getUTCDate() - 1);
+          const prevIso = `${dObj.getUTCFullYear()}-${pad2(dObj.getUTCMonth() + 1)}-${pad2(dObj.getUTCDate())}`;
+          const prevNight = ccoByDateTagShift.get(`${prevIso}|${eqUpper}|N`);
+          if (prevNight && prevNight.length > 0) matchedCco = prevNight[0];
+        }
+      }
+    }
+
+    // Diagnóstico legível da O.S.
+    const diagParts: string[] = [];
+    if (classificacaoMob === 'SEM_APONTAMENTO_VALE') {
+      diagParts.push('Atendimento=Não c/ Aderência em branco (sem fechamento fiscal no MOB)');
+    } else if (classificacaoMob === 'GLOSA_ZERO') {
+      diagParts.push(`Glosa total 0,00% (-${formatMinutesToHHMM(progMin)})`);
+    } else if (classificacaoMob === 'LIBERADA') {
+      diagParts.push(
+        vr.justificativaLibParcial
+          ? `Liberada: ${vr.justificativaLibParcial}`
+          : 'O.S. Liberada/Abonada pela Vale'
+      );
+    } else if (classificacaoMob === 'PARCIAL') {
+      if (atrasoInicioMin > 0) diagParts.push(`Atraso início +${formatMinutesToHHMM(atrasoInicioMin)}`);
+      if (paradaInternaMin > 1) diagParts.push(`Parada interna ${formatMinutesToHHMM(paradaInternaMin)}`);
+      if (saidaAntecipadaMin > 0) diagParts.push(`Saída antecip. -${formatMinutesToHHMM(saidaAntecipadaMin)}`);
+      if (temDivergenciaBaseProg) {
+        diagParts.push(
+          `Janela deslocada (Base ${vr.horaInicioBase}-${vr.horaFimBase} × Prog ${vr.horaInicioProg}-${vr.horaFimProg})`
+        );
+      }
+    }
+    if (isExecMaiorQueProg) {
+      diagParts.push(
+        `Exec. bruta ${formatMinutesToHHMM(execBrutaMin)} > Prog. ${formatMinutesToHHMM(progMin)} (+${formatMinutesToHHMM(excedenteForaJanelaMin)} fora da janela)`
+      );
+    }
+
+    let contestavel = false;
+    let motivoContestacao = '';
+    if (temDivergenciaBaseProg && perdaConfirmadaMin > 0 && execBrutaMin >= progMin) {
+      contestavel = true;
+      motivoContestacao = `Executou ${formatMinutesToHHMM(execBrutaMin)} no horário Baseline (${vr.horaInicioBase}–${vr.horaFimBase}), mas Programação mudou p/ ${vr.horaInicioProg}–${vr.horaFimProg}.`;
+    } else if (matchedCco) {
+      if (
+        (classificacaoMob === 'SEM_APONTAMENTO_VALE' || classificacaoMob === 'GLOSA_ZERO') &&
+        matchedCco.statusApresentacao !== 'NAO_APRESENTOU' &&
+        matchedCco.horasAtendidasMin > 0
+      ) {
+        contestavel = true;
+        motivoContestacao = `CCO registra operação da placa ${matchedCco.placaAtendendo} (${formatMinutesToHHMM(matchedCco.horasAtendidasMin)} atendidas • ${matchedCco.operador}).`;
+      } else if (
+        classificacaoMob === 'PARCIAL' &&
+        perdaConfirmadaMin - matchedCco.perdaMin > 15
+      ) {
+        contestavel = true;
+        motivoContestacao = `Vale apontou perda de ${formatMinutesToHHMM(perdaConfirmadaMin)}, enquanto CCO registrou perda de ${formatMinutesToHHMM(matchedCco.perdaMin)} (${matchedCco.placaAtendendo}).`;
+      }
+    }
+
+    return {
+      ...vr,
+      linhaNomeCurto: formatShortQqpLabel(vr.equipamento),
+      modalidadeLinha,
+      classificacaoMob,
+      hasAgPreenchido,
+      execReconhecidaMin,
+      perdaConfirmadaMin,
+      pendenteSemApontamentoMin,
+      atrasoInicioMin,
+      saidaAntecipadaMin,
+      paradaInternaMin,
+      excedenteForaJanelaMin,
+      temDivergenciaBaseProg,
+      isOsFracionada,
+      isExecMaiorQueProg,
+      diagnosticoCurto: diagParts.join(' • ') || 'Atendimento 100% dentro da janela',
+      ccoPlaca: matchedCco?.placaAtendendo,
+      ccoOperador: matchedCco?.operador,
+      ccoPerdaMin: matchedCco?.perdaMin,
+      ccoExecMin: matchedCco?.horasAtendidasMin,
+      ccoResumo: matchedCco?.resumoOcorrencia,
+      contestavel,
+      motivoContestacao,
+    };
+  });
+
+  // 2. Monta lista completa de equipamentos (34 habituais do catálogo + eventuais extras presentes no MOB Vale)
+  const effectiveItems: { item: QqpContractItem; modalidade: 'HABITUAL' | 'EXTRA_EVENTUAL' }[] = [];
+  const seenEqKeys = new Set<string>();
+
+  for (const catItem of catalog) {
+    const k = catItem.tipoQqp.trim().toUpperCase();
+    seenEqKeys.add(k);
+    effectiveItems.push({
+      item: catItem,
+      modalidade: habitualKnownSet.has(k) ? 'HABITUAL' : 'EXTRA_EVENTUAL',
+    });
+  }
+
+  let nextExtraOrdem = effectiveItems.length;
+  for (const ev of evaluatedMobRows) {
+    const k = (ev.equipamento || '').trim().toUpperCase();
+    if (!k || seenEqKeys.has(k)) continue;
+    seenEqKeys.add(k);
+    const isTpm = k.includes('TPM');
+    const is24 = k.includes('24H');
+    effectiveItems.push({
+      item: {
+        ordem: ++nextExtraOrdem,
+        tipoQqp: ev.equipamento.trim(),
+        turno: is24 ? '24h' : '12h',
+        regimeDf: is24 ? '24h' : '12h',
+        frente: isTpm ? 'TPM' : 'MFE',
+        grupo: 'EXTRA / EVENTUAL MOB',
+        valorEq: 0,
+        valorHr: 0,
+        valorMo: 0,
+        valorHrCheia: 0,
+      },
+      modalidade: 'EXTRA_EVENTUAL',
+    });
+  }
+
   const dfMap = new Map<string, DfEquipmentRow>();
   dfRows.forEach((r) => dfMap.set(r.tipoQqp.trim().toUpperCase(), r));
 
@@ -774,85 +1233,247 @@ export function computeValeComparison(
     busatoByEq.set(k, arr);
   });
 
-  const valeByEq = new Map<string, BdValeRow[]>();
-  bdVale.forEach((v) => {
+  const valeEvalByEq = new Map<string, MobOsEvaluatedRow[]>();
+  evaluatedMobRows.forEach((v) => {
     const k = (v.equipamento || '').trim().toUpperCase();
     if (!k) return;
-    const arr = valeByEq.get(k) || [];
+    const arr = valeEvalByEq.get(k) || [];
     arr.push(v);
-    valeByEq.set(k, arr);
+    valeEvalByEq.set(k, arr);
   });
 
   const valeAderenciaMap: Record<string, number> = {};
+  const diasEsperadosCiclo = cycleDates.length || 30;
 
-  const byEquipment: ValeEquipmentComparison[] = catalog.map((item) => {
+  const byEquipment: ValeEquipmentComparison[] = effectiveItems.map(({ item, modalidade }) => {
     const key = item.tipoQqp.trim().toUpperCase();
     const bRows = busatoByEq.get(key) || [];
-    const vRows = valeByEq.get(key) || [];
+    const vRows = valeEvalByEq.get(key) || [];
     const dfRow = dfMap.get(key);
+    const ccoSummary = ccoByQqp[key];
 
+    let horasSolicValeMin = 0;
     let horasProgValeMin = 0;
+    let horasProgApontadasMin = 0;
+    let horasExecBrutaValeMin = 0;
     let horasExecValeMin = 0;
     let horasLibParcialValeMin = 0;
-    let perdasValeMin = 0;
+    let perdasConfirmadasValeMin = 0;
+    let horasSemApontamentoValeMin = 0;
+
+    let osFracionadasCount = 0;
+    let osIntegral100Count = 0;
+    let osParcialCount = 0;
+    let osGlosaZeroCount = 0;
+    let osSemApontamentoCount = 0;
+
+    const datesSet = new Set<string>();
+    const progValePorDiaMin: Record<string, number> = {};
+    const perdasValePorDiaMin: Record<string, number> = {};
+    const semApontamentoPorDiaMin: Record<string, number> = {};
 
     for (const vr of vRows) {
-      const statusNorm = (vr.aderenciaStatus || '').trim().toUpperCase();
-      horasLibParcialValeMin += vr.duracaoLibParcialMin || 0;
+      const dt = vr.dataProg || vr.dataExec || '';
+      if (dt) datesSet.add(dt);
 
-      // Linhas "Liberada" no relatório da Vale não penalizam aderência
-      if (statusNorm === 'LIBERADA') {
+      horasSolicValeMin += vr.duracaoSolicMin ?? vr.duracaoProgMin ?? 0;
+      horasLibParcialValeMin += vr.duracaoLibParcialMin || 0;
+      if (vr.isOsFracionada) osFracionadasCount++;
+
+      if (vr.classificacaoMob === 'LIBERADA') {
         continue;
       }
+
       const prog = vr.duracaoProgMin || 0;
-      const exec = statusNorm === 'NÃO' || statusNorm === 'NAO' ? 0 : vr.duracaoExecMin || 0;
       horasProgValeMin += prog;
-      horasExecValeMin += exec;
-      perdasValeMin += Math.max(0, prog - exec);
+      horasExecBrutaValeMin += vr.duracaoExecMin || 0;
+      horasExecValeMin += vr.execReconhecidaMin;
+
+      if (dt) {
+        progValePorDiaMin[dt] = (progValePorDiaMin[dt] || 0) + prog;
+      }
+
+      if (vr.classificacaoMob === 'SEM_APONTAMENTO_VALE') {
+        osSemApontamentoCount++;
+        horasSemApontamentoValeMin += vr.pendenteSemApontamentoMin;
+        if (dt) {
+          semApontamentoPorDiaMin[dt] =
+            (semApontamentoPorDiaMin[dt] || 0) + vr.pendenteSemApontamentoMin;
+          if (modoSemApontamento === 'RIGOROSO_PERDA') {
+            perdasValePorDiaMin[dt] =
+              (perdasValePorDiaMin[dt] || 0) + vr.pendenteSemApontamentoMin;
+          }
+        }
+      } else {
+        horasProgApontadasMin += prog;
+        perdasConfirmadasValeMin += vr.perdaConfirmadaMin;
+        if (dt && vr.perdaConfirmadaMin > 0) {
+          perdasValePorDiaMin[dt] = (perdasValePorDiaMin[dt] || 0) + vr.perdaConfirmadaMin;
+        }
+        if (vr.classificacaoMob === 'GLOSA_ZERO') osGlosaZeroCount++;
+        else if (vr.classificacaoMob === 'PARCIAL') osParcialCount++;
+        else osIntegral100Count++;
+      }
     }
 
-    const metaMin = dfRow?.totalHorasMetaMin || 19290;
-    let aderenciaValeCalculadaRatio: number | null = null;
-    if (vRows.length > 0) {
-      // Na metodologia Porto/Vale, a aderência mensal desconta as perdas válidas sobre a meta de horas do ciclo (ou horasExec / horasProg quando meta coincide)
-      if (horasProgValeMin > 0) {
-        aderenciaValeCalculadaRatio = Math.max(
-          0,
-          Math.min(1, (metaMin - perdasValeMin) / metaMin)
-        );
+    // Conta quantos dias tiveram redução semanal de 1h de preventiva/DDS (ex: 9h30 = 570m em linha 12h ou 19h59 = 1199m em 24h)
+    let diasPreventiva1hCount = 0;
+    for (const totalDayProg of Object.values(progValePorDiaMin)) {
+      if (item.regimeDf === '24h') {
+        if (totalDayProg >= 1185 && totalDayProg <= 1210) diasPreventiva1hCount++;
       } else {
-        aderenciaValeCalculadaRatio = 1;
+        if (totalDayProg >= 560 && totalDayProg <= 580) diasPreventiva1hCount++;
       }
-      valeAderenciaMap[item.tipoQqp] = aderenciaValeCalculadaRatio;
     }
+
+    const diasFaltantesVale =
+      modalidade === 'HABITUAL' && cycleDates.length > 0
+        ? cycleDates.filter((d) => !datesSet.has(d))
+        : [];
+
+    // Meta contratual: para linha habitual usa a Meta da aba DF (ex: 311:00 / 626:00 no ciclo de 30d);
+    // para linha Extra/Eventual usa as próprias horas programadas no MOB!
+    const metaContratualMin =
+      modalidade === 'EXTRA_EVENTUAL'
+        ? Math.max(60, horasProgValeMin || 60)
+        : dfRow?.totalHorasMetaMin || Math.max(60, horasProgValeMin || 18660);
+
+    const limitePerda5PctMin = Math.round(0.05 * metaContratualMin);
+
+    const perdasValeMin =
+      modoSemApontamento === 'RIGOROSO_PERDA'
+        ? perdasConfirmadasValeMin + horasSemApontamentoValeMin
+        : perdasConfirmadasValeMin;
+
+    const saldoFranquia95ValeMin = limitePerda5PctMin - perdasValeMin;
+
+    let aderenciaMobDiretaOficialRatio: number | null = null;
+    let aderenciaDfOficialRatio: number | null = null;
+    let aderenciaDfRigorosaRatio: number | null = null;
+    let aderenciaValeCalculadaRatio: number | null = null;
+
+    if (vRows.length > 0) {
+      aderenciaMobDiretaOficialRatio =
+        horasProgApontadasMin > 0
+          ? Math.max(0, Math.min(1, horasExecValeMin / horasProgApontadasMin))
+          : 1;
+
+      aderenciaDfOficialRatio =
+        modalidade === 'EXTRA_EVENTUAL'
+          ? aderenciaMobDiretaOficialRatio
+          : Math.max(0, Math.min(1, (metaContratualMin - perdasConfirmadasValeMin) / metaContratualMin));
+
+      const perdasRig = perdasConfirmadasValeMin + horasSemApontamentoValeMin;
+      aderenciaDfRigorosaRatio =
+        modalidade === 'EXTRA_EVENTUAL'
+          ? horasProgValeMin > 0
+            ? Math.max(0, Math.min(1, horasExecValeMin / horasProgValeMin))
+            : 1
+          : Math.max(0, Math.min(1, (metaContratualMin - perdasRig) / metaContratualMin));
+
+      aderenciaValeCalculadaRatio =
+        modoSemApontamento === 'RIGOROSO_PERDA'
+          ? aderenciaDfRigorosaRatio
+          : aderenciaDfOficialRatio;
+
+      if (modalidade === 'HABITUAL' && aderenciaValeCalculadaRatio !== null) {
+        valeAderenciaMap[item.tipoQqp] = aderenciaValeCalculadaRatio;
+      }
+    }
+
+    const qntAderenciaMedicaoVale =
+      aderenciaValeCalculadaRatio === null
+        ? 1
+        : aderenciaValeCalculadaRatio >= 0.95
+        ? 1
+        : aderenciaValeCalculadaRatio;
+
+    const abaixoMeta95Vale =
+      aderenciaValeCalculadaRatio !== null && aderenciaValeCalculadaRatio < 0.95;
 
     const aderenciaBusatoRatio = dfRow?.aderenciaTotalRatio ?? 1;
+    const perdasBusatoMin = dfRow?.perdasMin || 0;
+    const ccoTurnosCount = ccoSummary?.turnosCount || 0;
+    const perdasCcoMin = ccoSummary?.perdasCcoMin || 0;
+    const aderenciaCcoRatio =
+      ccoTurnosCount > 0 ? ccoSummary?.aderenciaCcoRatio ?? 1 : null;
+
+    // Fonte interna ativa: usa Lançamentos BD quando preenchido; caso BD esteja vazio, usa CCO Operacional!
+    let fonteInternaAtiva: 'BD' | 'CCO' | 'SEM_DADOS' = 'SEM_DADOS';
+    let perdasInternasAtivasMin = 0;
+    let aderenciaInternaAtivaRatio = 1;
+
+    if (bRows.length > 0) {
+      fonteInternaAtiva = 'BD';
+      perdasInternasAtivasMin = perdasBusatoMin;
+      aderenciaInternaAtivaRatio = aderenciaBusatoRatio;
+    } else if (ccoTurnosCount > 0 && aderenciaCcoRatio !== null) {
+      fonteInternaAtiva = 'CCO';
+      perdasInternasAtivasMin = perdasCcoMin;
+      aderenciaInternaAtivaRatio = aderenciaCcoRatio;
+    }
+
     const deltaAderenciaPctPoints =
       aderenciaValeCalculadaRatio !== null
-        ? (aderenciaBusatoRatio - aderenciaValeCalculadaRatio) * 100
+        ? (aderenciaInternaAtivaRatio - aderenciaValeCalculadaRatio) * 100
         : 0;
 
     return {
       ordem: item.ordem,
       tipoQqp: item.tipoQqp,
+      linhaNomeCurto: formatShortQqpLabel(item.tipoQqp),
+      turno: item.regimeDf,
+      modalidade,
       frente: item.frente,
       grupo: item.grupo,
       osCountBusato: bRows.length,
       osCountVale: vRows.length,
+      diasCobertosVale: datesSet.size,
+      diasEsperadosCiclo: modalidade === 'HABITUAL' ? diasEsperadosCiclo : datesSet.size,
+      diasFaltantesVale,
+      diasPreventiva1hCount,
+      osFracionadasCount,
+      osIntegral100Count,
+      osParcialCount,
+      osGlosaZeroCount,
+      osSemApontamentoCount,
+      horasSolicValeMin,
       horasProgValeMin,
+      horasProgApontadasMin,
+      horasExecBrutaValeMin,
       horasExecValeMin,
       horasLibParcialValeMin,
+      perdasConfirmadasValeMin,
+      horasSemApontamentoValeMin,
       perdasValeMin,
-      perdasBusatoMin: dfRow?.perdasMin || 0,
+      metaContratualMin,
+      limitePerda5PctMin,
+      saldoFranquia95ValeMin,
+      perdasBusatoMin,
       aderenciaBusatoRatio,
+      ccoTurnosCount,
+      perdasCcoMin,
+      aderenciaCcoRatio,
+      placasCcoResumo: ccoSummary?.placasResumo || '',
+      fonteInternaAtiva,
+      perdasInternasAtivasMin,
+      aderenciaInternaAtivaRatio,
+      aderenciaMobDiretaOficialRatio,
+      aderenciaDfOficialRatio,
+      aderenciaDfRigorosaRatio,
       aderenciaValeCalculadaRatio,
+      qntAderenciaMedicaoVale,
+      abaixoMeta95Vale,
       deltaAderenciaPctPoints,
+      progValePorDiaMin,
+      perdasValePorDiaMin,
+      semApontamentoPorDiaMin,
     };
   });
 
-  // Conciliação linha a linha por OS (suportando OS dupla de virada noturna no BD!)
-  const valeByOs = new Map<string, BdValeRow[]>();
-  for (const v of bdVale) {
+  // 3. Conciliação linha a linha por O.S. (BD Busato + CCO Operacional × MOB Vale)
+  const valeByOs = new Map<string, MobOsEvaluatedRow[]>();
+  for (const v of evaluatedMobRows) {
     const tokens = extractOsTokens(v.os);
     for (const tk of tokens) {
       const arr = valeByOs.get(tk) || [];
@@ -861,7 +1482,6 @@ export function computeValeComparison(
     }
   }
 
-  // Agrupa lançamentos Busato que compartilham a mesma OS (ex: troca de placa no meio do turno!)
   const busatoGroups = new Map<
     string,
     { tokens: string[]; rows: BdLancamentoComputed[] }
@@ -885,7 +1505,7 @@ export function computeValeComparison(
   const byOs: OsReconciliationRow[] = [];
 
   for (const [gKey, grp] of busatoGroups.entries()) {
-    const matchedValeMap = new Map<string, BdValeRow>();
+    const matchedValeMap = new Map<string, MobOsEvaluatedRow>();
     for (const tk of grp.tokens) {
       const found = valeByOs.get(tk) || [];
       for (const vr of found) {
@@ -897,6 +1517,9 @@ export function computeValeComparison(
     const vList = Array.from(matchedValeMap.values());
     const firstB = grp.rows[0];
     const placas = Array.from(new Set(grp.rows.map((r) => r.placaTag).filter(Boolean))).join(' / ');
+    const opBusato = Array.from(
+      new Set(grp.rows.map((r) => r.operadorNome || r.matricula).filter(Boolean))
+    ).join(' / ');
 
     const horasBusatoTotalMin = grp.rows.reduce((s, r) => s + r.totalHorasMin, 0);
     const perdaBusatoMin = grp.rows.reduce((s, r) => s + r.desviosMin + r.manutencaoMin, 0);
@@ -908,96 +1531,289 @@ export function computeValeComparison(
         osTokens: grp.tokens,
         osDisplay: grp.tokens.join(' + ') || firstB.os || '(Sem OS)',
         data: firstB.data,
+        horarioProgVale: `${firstB.horaInicial}–${firstB.horaFinal}`,
+        horarioExecVale: '—',
         equipamento: firstB.tipoQqp,
-        placaBusato: placas,
+        linhaNomeCurto: formatShortQqpLabel(firstB.tipoQqp),
+        modalidadeLinha: habitualKnownSet.has(firstB.tipoQqp.trim().toUpperCase())
+          ? 'HABITUAL'
+          : 'EXTRA_EVENTUAL',
+        fonteInterna: 'BD',
+        placaBusato: placas || '-',
+        operadorBusato: opBusato || '-',
         horasBusatoTotalMin,
         horasBusatoExecMin,
         perdaBusatoMin,
         horasValeProgMin: 0,
+        horasValeExecBrutaMin: 0,
         horasValeExecMin: 0,
         perdaValeMin: 0,
+        pendenteSemApontamentoMin: 0,
         aderenciaValeStatus: '-',
+        aderenciaValeRatio: null,
+        classificacaoMob: 'INTEGRAL_100',
         justificativaVale: '',
+        diagnosticoVale: 'Presente somente nos Lançamentos BD Busato',
         diffExecMin: horasBusatoExecMin,
+        contestavel: false,
+        motivoContestacao: '',
         statusConciliacao: 'SO_BUSATO',
       });
       continue;
     }
 
     let horasValeProgMin = 0;
+    let horasValeExecBrutaMin = 0;
     let horasValeExecMin = 0;
     let perdaValeMin = 0;
+    let pendenteSemApontamentoMin = 0;
     const statuses = new Set<string>();
     const justs = new Set<string>();
+    const diags = new Set<string>();
 
     for (const vr of vList) {
-      const st = (vr.aderenciaStatus || 'Sim').trim();
-      statuses.add(st);
+      statuses.add((vr.aderenciaStatus || 'Sim').trim());
       if (vr.justificativaLibParcial) justs.add(vr.justificativaLibParcial);
-      if (st.toUpperCase() === 'LIBERADA') {
-        horasValeProgMin += vr.duracaoProgMin;
-        horasValeExecMin += vr.duracaoProgMin; // Liberada abona perda na Vale
-      } else {
-        const exec = st.toUpperCase() === 'NÃO' || st.toUpperCase() === 'NAO' ? 0 : vr.duracaoExecMin;
-        horasValeProgMin += vr.duracaoProgMin;
-        horasValeExecMin += exec;
-        perdaValeMin += Math.max(0, vr.duracaoProgMin - exec);
-      }
+      if (vr.diagnosticoCurto) diags.add(vr.diagnosticoCurto);
+      horasValeProgMin += vr.duracaoProgMin;
+      horasValeExecBrutaMin += vr.duracaoExecMin;
+      horasValeExecMin += vr.execReconhecidaMin;
+      perdaValeMin += vr.perdaConfirmadaMin;
+      pendenteSemApontamentoMin += vr.pendenteSemApontamentoMin;
     }
 
-    // Tolerância de 2 minutos (ex: 23:59 da Vale em virada de turno dá 10:29 vs 10:30 = 1 min)
+    const allSemApont = vList.every((x) => x.classificacaoMob === 'SEM_APONTAMENTO_VALE');
+    const effPerdaVale =
+      modoSemApontamento === 'RIGOROSO_PERDA'
+        ? perdaValeMin + pendenteSemApontamentoMin
+        : perdaValeMin;
+
     const diffExecMin = horasBusatoExecMin - horasValeExecMin;
-    const diffLossMin = Math.abs(perdaBusatoMin - perdaValeMin);
-    const isOk = Math.abs(diffExecMin) <= 2 || diffLossMin <= 2;
+    const diffLossMin = Math.abs(perdaBusatoMin - effPerdaVale);
+    const isOk = !allSemApont && (Math.abs(diffExecMin) <= 2 || diffLossMin <= 2);
+    const contestavel =
+      (allSemApont || effPerdaVale - perdaBusatoMin > 10) && horasBusatoExecMin > horasValeExecMin + 10;
 
     byOs.push({
       key: `M_${gKey}`,
       osTokens: grp.tokens,
       osDisplay: grp.tokens.join(' + '),
       data: firstB.data || vList[0].dataProg,
+      horarioProgVale: vList.map((v) => `${v.horaInicioProg}–${v.horaFimProg}`).join(' + '),
+      horarioExecVale: vList
+        .map((v) => (v.inicioExec ? `${v.inicioExec}–${v.fimExec}` : '—'))
+        .join(' + '),
       equipamento: firstB.tipoQqp || vList[0].equipamento,
-      placaBusato: placas,
+      linhaNomeCurto: formatShortQqpLabel(firstB.tipoQqp || vList[0].equipamento),
+      modalidadeLinha: vList[0].modalidadeLinha,
+      fonteInterna: vList[0].ccoPlaca ? 'BD+CCO' : 'BD',
+      placaBusato: placas || vList[0].ccoPlaca || '-',
+      operadorBusato: opBusato || vList[0].ccoOperador || '-',
       horasBusatoTotalMin,
       horasBusatoExecMin,
       perdaBusatoMin,
       horasValeProgMin,
+      horasValeExecBrutaMin,
       horasValeExecMin,
-      perdaValeMin,
+      perdaValeMin: effPerdaVale,
+      pendenteSemApontamentoMin,
       aderenciaValeStatus: Array.from(statuses).join(' / '),
+      aderenciaValeRatio:
+        horasValeProgMin > 0 && !allSemApont ? horasValeExecMin / horasValeProgMin : null,
+      classificacaoMob: allSemApont
+        ? 'SEM_APONTAMENTO_VALE'
+        : vList.some((x) => x.classificacaoMob === 'GLOSA_ZERO')
+        ? 'GLOSA_ZERO'
+        : effPerdaVale > 0
+        ? 'PARCIAL'
+        : 'INTEGRAL_100',
       justificativaVale: Array.from(justs).join(' | '),
+      diagnosticoVale: Array.from(diags).join(' | '),
       diffExecMin,
-      statusConciliacao: isOk ? 'OK' : 'DIVERGENCIA_HORAS',
+      contestavel,
+      motivoContestacao: contestavel
+        ? `BD aponta ${formatMinutesToHHMM(horasBusatoExecMin)} exec. (${placas || 'Placa BD'}) contra ${formatMinutesToHHMM(horasValeExecMin)} no MOB.`
+        : vList.find((x) => x.contestavel)?.motivoContestacao || '',
+      statusConciliacao: allSemApont
+        ? 'SEM_APONTAMENTO_VALE'
+        : isOk
+        ? 'OK'
+        : 'DIVERGENCIA_HORAS',
     });
   }
 
-  // Adiciona registros da Vale que não existem nos lançamentos Busato
-  for (const vr of bdVale) {
+  // Adiciona registros do MOB da Vale que não estão em Lançamentos BD (cruzando automaticamente com CCO Operacional!)
+  for (const vr of evaluatedMobRows) {
     if (matchedValeIds.has(vr.id)) continue;
-    const st = (vr.aderenciaStatus || '').trim();
-    const exec = st.toUpperCase() === 'NÃO' || st.toUpperCase() === 'NAO' ? 0 : vr.duracaoExecMin;
+
+    const hasCco = vr.ccoExecMin !== undefined;
+    // Se a O.S. do MOB é uma fatia menor do turno (ex: 4:59 noturno ou 2:30 fracionado), ajusta a referência proporcional do CCO p/ comparação justa
+    const ccoExecAjustado = hasCco
+      ? vr.ccoPerdaMin === 0
+        ? vr.duracaoProgMin
+        : Math.max(0, vr.duracaoProgMin - Math.min(vr.duracaoProgMin, vr.ccoPerdaMin || 0))
+      : 0;
+    const ccoPerdaAjustada = hasCco ? Math.min(vr.duracaoProgMin, vr.ccoPerdaMin || 0) : 0;
+
+    const effPerdaVale =
+      vr.classificacaoMob === 'SEM_APONTAMENTO_VALE'
+        ? modoSemApontamento === 'RIGOROSO_PERDA'
+          ? vr.pendenteSemApontamentoMin
+          : 0
+        : vr.perdaConfirmadaMin;
+
+    let statusConciliacao: OsReconciliationRow['statusConciliacao'] = 'SO_VALE';
+    if (vr.classificacaoMob === 'SEM_APONTAMENTO_VALE') {
+      statusConciliacao = 'SEM_APONTAMENTO_VALE';
+    } else if (hasCco) {
+      const diffCco = Math.abs(ccoExecAjustado - vr.execReconhecidaMin);
+      const diffLoss = Math.abs(ccoPerdaAjustada - effPerdaVale);
+      statusConciliacao = diffCco <= 2 || diffLoss <= 2 ? 'OK' : 'DIVERGENCIA_HORAS';
+    }
+
     byOs.push({
       key: `V_${vr.id}`,
       osTokens: extractOsTokens(vr.os),
       osDisplay: vr.os || '(Sem OS)',
       data: vr.dataProg || vr.dataExec,
+      horarioProgVale: `${vr.horaInicioProg || '—'}–${vr.horaFimProg || '—'}`,
+      horarioExecVale: vr.inicioExec ? `${vr.inicioExec}–${vr.fimExec}` : '—',
       equipamento: vr.equipamento,
-      placaBusato: '-',
-      horasBusatoTotalMin: 0,
-      horasBusatoExecMin: 0,
-      perdaBusatoMin: 0,
+      linhaNomeCurto: vr.linhaNomeCurto,
+      modalidadeLinha: vr.modalidadeLinha,
+      fonteInterna: hasCco ? 'CCO' : 'NENHUMA',
+      placaBusato: vr.ccoPlaca || '-',
+      operadorBusato: vr.ccoOperador || '-',
+      horasBusatoTotalMin: hasCco ? vr.duracaoProgMin : 0,
+      horasBusatoExecMin: hasCco ? ccoExecAjustado : 0,
+      perdaBusatoMin: hasCco ? ccoPerdaAjustada : 0,
       horasValeProgMin: vr.duracaoProgMin,
-      horasValeExecMin: exec,
-      perdaValeMin: Math.max(0, vr.duracaoProgMin - exec),
-      aderenciaValeStatus: st || '-',
+      horasValeExecBrutaMin: vr.duracaoExecMin,
+      horasValeExecMin: vr.execReconhecidaMin,
+      perdaValeMin: effPerdaVale,
+      pendenteSemApontamentoMin: vr.pendenteSemApontamentoMin,
+      aderenciaValeStatus:
+        vr.classificacaoMob === 'SEM_APONTAMENTO_VALE'
+          ? 'Não (Sem AG)'
+          : vr.aderenciaStatus || '-',
+      aderenciaValeRatio: vr.hasAgPreenchido ? vr.aderenciaRatio : null,
+      classificacaoMob: vr.classificacaoMob,
       justificativaVale: vr.justificativaLibParcial || '',
-      diffExecMin: -exec,
-      statusConciliacao: 'SO_VALE',
+      diagnosticoVale: vr.diagnosticoCurto,
+      diffExecMin: hasCco ? ccoExecAjustado - vr.execReconhecidaMin : -vr.execReconhecidaMin,
+      contestavel: vr.contestavel,
+      motivoContestacao: vr.motivoContestacao,
+      statusConciliacao,
     });
   }
 
-  byOs.sort((a, b) => (a.data || '').localeCompare(b.data || '') || a.equipamento.localeCompare(b.equipamento));
+  byOs.sort(
+    (a, b) =>
+      (a.data || '').localeCompare(b.data || '') ||
+      a.equipamento.localeCompare(b.equipamento) ||
+      a.horarioProgVale.localeCompare(b.horarioProgVale)
+  );
 
-  return { byEquipment, byOs, valeAderenciaMap };
+  // 4. Sumário Executivo Consolidado do MOB da Vale
+  const habitualEqs = byEquipment.filter((e) => e.modalidade === 'HABITUAL');
+  const extraEqs = byEquipment.filter((e) => e.modalidade === 'EXTRA_EVENTUAL');
+  const habitualWithVale = habitualEqs.filter((e) => e.osCountVale > 0);
+
+  const avg = (vals: (number | null)[]): number | null => {
+    const nums = vals.filter((v): v is number => v !== null && isFinite(v));
+    if (nums.length === 0) return null;
+    return nums.reduce((s, n) => s + n, 0) / nums.length;
+  };
+
+  const datasSetGlobal = new Set<string>();
+  let spotRowsCount = 0;
+  let extraRowsCount = 0;
+  let osIntegral100Count = 0;
+  let osParcialCount = 0;
+  let osGlosaZeroCount = 0;
+  let osSemApontamentoCount = 0;
+  let osLiberadaCount = 0;
+  let osExecMaiorProgCount = 0;
+  let osBaseDiffProgCount = 0;
+  let osFracionadasCount = 0;
+  let osContestaveisCount = 0;
+
+  for (const ev of evaluatedMobRows) {
+    if (ev.dataProg) datasSetGlobal.add(ev.dataProg);
+    if (String(ev.tipo || '').trim().toUpperCase() === 'EXTRA') extraRowsCount++;
+    else spotRowsCount++;
+
+    if (ev.classificacaoMob === 'INTEGRAL_100') osIntegral100Count++;
+    else if (ev.classificacaoMob === 'PARCIAL') osParcialCount++;
+    else if (ev.classificacaoMob === 'GLOSA_ZERO') osGlosaZeroCount++;
+    else if (ev.classificacaoMob === 'SEM_APONTAMENTO_VALE') osSemApontamentoCount++;
+    else if (ev.classificacaoMob === 'LIBERADA') osLiberadaCount++;
+
+    if (ev.isExecMaiorQueProg) osExecMaiorProgCount++;
+    if (ev.temDivergenciaBaseProg) osBaseDiffProgCount++;
+    if (ev.isOsFracionada) osFracionadasCount++;
+    if (ev.contestavel) osContestaveisCount++;
+  }
+
+  const hasAnyBd = lancamentos.length > 0;
+  const hasAnyCco = ccoRecords.length > 0;
+
+  const summary: MobValeSummaryMetrics = {
+    isLegacyValeParse,
+    modoSemApontamento,
+    totalRows: evaluatedMobRows.length,
+    spotRowsCount,
+    extraRowsCount,
+    habitualLinesCount: habitualEqs.length,
+    extraLinesCount: extraEqs.length,
+    datasCobertasCount: datasSetGlobal.size,
+    totalProgHabitualMin: habitualEqs.reduce((s, e) => s + e.horasProgValeMin, 0),
+    totalExecReconhecidaHabitualMin: habitualEqs.reduce((s, e) => s + e.horasExecValeMin, 0),
+    totalPerdaConfirmadaHabitualMin: habitualEqs.reduce(
+      (s, e) => s + e.perdasConfirmadasValeMin,
+      0
+    ),
+    totalSemApontamentoHabitualMin: habitualEqs.reduce(
+      (s, e) => s + e.horasSemApontamentoValeMin,
+      0
+    ),
+    totalProgExtraMin: extraEqs.reduce((s, e) => s + e.horasProgValeMin, 0),
+    totalExecExtraMin: extraEqs.reduce((s, e) => s + e.horasExecValeMin, 0),
+    mediaAderenciaValeOficialRatio: avg(habitualWithVale.map((e) => e.aderenciaDfOficialRatio)),
+    mediaAderenciaValeRigorosaRatio: avg(habitualWithVale.map((e) => e.aderenciaDfRigorosaRatio)),
+    mediaAderenciaValeAtivaRatio: avg(habitualWithVale.map((e) => e.aderenciaValeCalculadaRatio)),
+    mediaAderenciaInternaAtivaRatio:
+      habitualEqs.length > 0
+        ? habitualEqs.reduce((s, e) => s + e.aderenciaInternaAtivaRatio, 0) / habitualEqs.length
+        : 1,
+    fonteInternaPredominante: hasAnyBd ? 'BD' : hasAnyCco ? 'CCO' : 'SEM_DADOS',
+    linhasNaMeta95AtivaCount: habitualWithVale.filter(
+      (e) => (e.aderenciaValeCalculadaRatio ?? 1) >= 0.95
+    ).length,
+    linhasAbaixo95AtivaCount: habitualWithVale.filter(
+      (e) => (e.aderenciaValeCalculadaRatio ?? 1) < 0.95
+    ).length,
+    linhasNaMeta95OficialCount: habitualWithVale.filter(
+      (e) => (e.aderenciaDfOficialRatio ?? 1) >= 0.95
+    ).length,
+    linhasAbaixo95OficialCount: habitualWithVale.filter(
+      (e) => (e.aderenciaDfOficialRatio ?? 1) < 0.95
+    ).length,
+    linhasAbaixo95RigorosaCount: habitualWithVale.filter(
+      (e) => (e.aderenciaDfRigorosaRatio ?? 1) < 0.95
+    ).length,
+    osIntegral100Count,
+    osParcialCount,
+    osGlosaZeroCount,
+    osSemApontamentoCount,
+    osLiberadaCount,
+    osExecMaiorProgCount,
+    osBaseDiffProgCount,
+    osFracionadasCount,
+    osContestaveisCount,
+  };
+
+  return { byEquipment, byOs, evaluatedMobRows, summary, valeAderenciaMap };
 }
 
 // ============================================================================
@@ -1464,13 +2280,21 @@ export function parseMedicaoExcelBuffer(
   };
   const isBdLayout = (ws: XLSX.WorkSheet | undefined): boolean => findBdHeaderRow(ws) !== null;
 
-  // Layout relatório Vale => cabeçalho com A="OS" e (F="DATA" ou T="EQUIPAMENTO") sem layout BD Busato
+  // Layout relatório Vale => cabeçalho com A="OS" e alguma coluna "EQUIPAMENTO" (MOB completo 34 col ou BD Real exportado 16 col)
   const isValeLayout = (ws: XLSX.WorkSheet | undefined): boolean => {
     if (!ws || isBdLayout(ws)) return false;
     for (let hr = 1; hr <= 10; hr++) {
       const a = String(ws[`A${hr}`]?.v ?? '').trim().toUpperCase();
+      if (a === 'OS') {
+        for (let c = 1; c <= 30; c++) {
+          const col = XLSX.utils.encode_col(c);
+          const hv = String(ws[`${col}${hr}`]?.v ?? '').trim().toUpperCase();
+          if (hv.includes('EQUIPAMENTO')) return true;
+        }
+      }
       const t = String(ws[`T${hr}`]?.v ?? '').trim().toUpperCase();
-      if (a === 'OS' || t === 'EQUIPAMENTO') return true;
+      const y = String(ws[`Y${hr}`]?.v ?? '').trim().toUpperCase();
+      if (t === 'EQUIPAMENTO' || y === 'EQUIPAMENTO') return true;
     }
     return false;
   };
@@ -1626,83 +2450,259 @@ export function parseMedicaoExcelBuffer(
         : undefined);
 
     if (valeSheet) {
-      // Descobre linha de cabeçalho (normalmente linha 4 na aba BD Real ou linha 1 em relatório direto)
-      let headerRow = 4;
+      // Descobre linha de cabeçalho (linha 5 no MOB da Vale, linha 4 na aba BD Real modelo, linha 1 na exportação do sistema)
+      let headerRow = 5;
       for (let hr = 1; hr <= 10; hr++) {
         const aVal = String(valeSheet[`A${hr}`]?.v || '').trim().toUpperCase();
         const tVal = String(valeSheet[`T${hr}`]?.v || '').trim().toUpperCase();
-        if (aVal === 'OS' || tVal === 'EQUIPAMENTO') {
+        const yVal = String(valeSheet[`Y${hr}`]?.v || '').trim().toUpperCase();
+        if (aVal === 'OS' || tVal === 'EQUIPAMENTO' || yVal === 'EQUIPAMENTO') {
           headerRow = hr;
           break;
         }
       }
 
+      // Verifica se é o layout oficial de 34 colunas do MOB da Vale (com seções SOLICITAÇÃO / BASELINE / PROGRAMAÇÃO / EXECUÇÃO / OPERAÇÃO)
+      const uSection = String(valeSheet[`U${Math.max(1, headerRow - 1)}`]?.v ?? '')
+        .trim()
+        .toUpperCase();
+      const yHeader = String(valeSheet[`Y${headerRow}`]?.v ?? '').trim().toUpperCase();
+      const tHeader = String(valeSheet[`T${headerRow}`]?.v ?? '').trim().toUpperCase();
+      const xHeader = String(valeSheet[`X${headerRow}`]?.v ?? '').trim().toUpperCase();
+      const isFullMob34Cols =
+        uSection.includes('PROGRAMA') ||
+        yHeader === 'EQUIPAMENTO' ||
+        (tHeader === 'EQUIPAMENTO' && xHeader.includes('DURA'));
+
+      // Caso seja aba "BD Real" compacta exportada pelo sistema (16 colunas na linha 1), mapeia colunas pelo cabeçalho
+      const colByHeader = (pred: (h: string) => boolean): string | null => {
+        for (let c = 0; c <= 35; c++) {
+          const col = XLSX.utils.encode_col(c);
+          const hv = String(valeSheet[`${col}${headerRow}`]?.v ?? '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toUpperCase();
+          if (hv && pred(hv)) return col;
+        }
+        return null;
+      };
+
+      const compactCols = !isFullMob34Cols
+        ? {
+            os: colByHeader((h) => h === 'OS' || h === 'O.S.') || 'A',
+            tipo: colByHeader((h) => h === 'TIPO') || 'B',
+            dono: colByHeader((h) => h === 'DONO') || 'C',
+            ga: colByHeader((h) => h === 'GA') || 'D',
+            dataProg: colByHeader((h) => h === 'DATA' || h.startsWith('DATA PROG')) || 'E',
+            iniProg: colByHeader((h) => h.includes('HORA IN') || h.includes('PROG. IN')) || 'F',
+            fimProg: colByHeader((h) => h.includes('HORA FIM') || h.includes('PROG. FIM')) || 'G',
+            durProg:
+              colByHeader((h) => (h.includes('DURA') && !h.includes('EXEC')) || h === 'PROG.') ||
+              'H',
+            durLib: colByHeader((h) => h.includes('LIB. PARCIAL') || h.includes('DURAÇÃO LIB')) || 'I',
+            justLib: colByHeader((h) => h.includes('JUSTIFICATIVA')) || 'J',
+            equip: colByHeader((h) => h.includes('EQUIPAMENTO')) || 'K',
+            iniExec: colByHeader((h) => h.includes('INÍCIO EXEC') || h.includes('INICIO EXEC')) || 'L',
+            fimExec: colByHeader((h) => h.includes('FINAL EXEC') || h.includes('FIM EXEC')) || 'M',
+            durExec: colByHeader((h) => h.includes('DURA') && h.includes('EXEC')) || 'N',
+            statusAd:
+              colByHeader(
+                (h) => (h === 'ADERÊNCIA' || h === 'ADERENCIA' || h === 'ATENDIMENTO') && !h.includes('%')
+              ) || 'O',
+            pctVale: colByHeader((h) => h.includes('%') && h.includes('ADER')) || 'P',
+          }
+        : null;
+
       let emptyStreak = 0;
       for (let r = headerRow + 1; r <= 20000; r++) {
-        const cA = valeSheet[`A${r}`];
-        const cT = valeSheet[`T${r}`] || valeSheet[`Y${r}`];
-        if (!cA && !cT) {
-          emptyStreak++;
-          if (emptyStreak > 40) break;
-          continue;
+        if (isFullMob34Cols) {
+          const cA = valeSheet[`A${r}`];
+          const cEquip = valeSheet[`Y${r}`] || valeSheet[`T${r}`];
+          if (!cA && !cEquip) {
+            emptyStreak++;
+            if (emptyStreak > 40) break;
+            continue;
+          }
+          emptyStreak = 0;
+
+          const os = String(cA?.w ?? cA?.v ?? '').trim();
+          const equipamentoBase = String(valeSheet[`T${r}`]?.w ?? valeSheet[`T${r}`]?.v ?? '').trim();
+          const equipamentoProg = String(valeSheet[`Y${r}`]?.w ?? valeSheet[`Y${r}`]?.v ?? '').trim();
+          const equipamento = equipamentoProg || equipamentoBase;
+          if (!os && !equipamento) continue;
+
+          // Seção 1: SOLICITAÇÃO (F..I)
+          const dataSolic = extractCellDateIso(valeSheet[`F${r}`], is1904, targetCycle.year);
+          const horaInicioSolic = extractCellClockHHMM(valeSheet[`G${r}`]);
+          const horaFimSolic = extractCellClockHHMM(valeSheet[`H${r}`]);
+          const durSolicCell = valeSheet[`I${r}`];
+          const duracaoSolicMin = durSolicCell
+            ? parseDurationToMinutes(durSolicCell.v ?? durSolicCell.w)
+            : 0;
+
+          // Seção 2: BASELINE (J..T)
+          const dataBase = extractCellDateIso(valeSheet[`K${r}`], is1904, targetCycle.year);
+          const horaInicioBase = extractCellClockHHMM(valeSheet[`L${r}`]);
+          const horaFimBase = extractCellClockHHMM(valeSheet[`M${r}`]);
+          const durBaseCell = valeSheet[`N${r}`];
+          const duracaoBaseMin = durBaseCell
+            ? parseDurationToMinutes(durBaseCell.v ?? durBaseCell.w)
+            : 0;
+          const durLibCell = valeSheet[`Q${r}`];
+          const duracaoLibParcialMin = durLibCell
+            ? parseDurationToMinutes(durLibCell.v ?? durLibCell.w)
+            : 0;
+
+          // Seção 3: PROGRAMAÇÃO OFICIAL (U..Y) — FONTE REAL DA JANELA PROGRAMADA NO MOB DA VALE!
+          const dataProgRaw = extractCellDateIso(valeSheet[`U${r}`], is1904, targetCycle.year);
+          const dataProg = dataProgRaw || dataBase || dataSolic;
+          const horaInicioProg =
+            extractCellClockHHMM(valeSheet[`V${r}`]) || horaInicioBase || horaInicioSolic;
+          const horaFimProg =
+            extractCellClockHHMM(valeSheet[`W${r}`]) || horaFimBase || horaFimSolic;
+          const durProgCell = valeSheet[`X${r}`] || valeSheet[`N${r}`] || valeSheet[`I${r}`];
+          const duracaoProgMin = durProgCell
+            ? parseDurationToMinutes(durProgCell.v ?? durProgCell.w)
+            : 0;
+
+          // Seção 4: EXECUÇÃO (Z..AE)
+          const dataExec = extractCellDateIso(valeSheet[`Z${r}`], is1904, targetCycle.year);
+          const durExecCell = valeSheet[`AC${r}`];
+          const duracaoExecMin = durExecCell
+            ? parseDurationToMinutes(durExecCell.v ?? durExecCell.w)
+            : 0;
+
+          const refValeDate = dataProg || dataExec;
+          if (refValeDate) {
+            const ck = getCycleKeyForDate(refValeDate);
+            dateVotes.set(ck, (dateVotes.get(ck) || 0) + 1);
+          }
+
+          // Seção 5: OPERAÇÃO (AF..AG) — preserva distinção exata entre AG = 0,00% e AG em branco!
+          const cellAg = valeSheet[`AG${r}`];
+          const rawAgStr = cellAg ? String(cellAg.w ?? cellAg.v ?? '').trim() : '';
+          const agNum =
+            cellAg && rawAgStr !== '' && rawAgStr !== '-' && !rawAgStr.toUpperCase().includes('SEM')
+              ? extractCellNumber(cellAg)
+              : null;
+          const hasAderenciaValor = agNum !== null;
+          const aderenciaRatio =
+            agNum !== null ? (agNum > 1 ? agNum / 100 : Math.max(0, agNum)) : 0;
+
+          const aeNum = extractCellNumber(valeSheet[`AE${r}`]);
+
+          bdVale.push({
+            id: `vale-${r}-${Math.random().toString(36).slice(2, 7)}`,
+            os,
+            tipo: String(valeSheet[`B${r}`]?.v ?? 'Spot').trim(),
+            dono: String(valeSheet[`C${r}`]?.v ?? 'BUSATO').trim(),
+            ga: String(valeSheet[`D${r}`]?.v ?? '').trim(),
+            gg: String(valeSheet[`E${r}`]?.v ?? '').trim(),
+            dataSolic: dataSolic || dataProg,
+            horaInicioSolic,
+            horaFimSolic,
+            duracaoSolicMin,
+            semana: String(valeSheet[`J${r}`]?.v ?? '').trim(),
+            dataBase: dataBase || dataProg,
+            horaInicioBase,
+            horaFimBase,
+            duracaoBaseMin,
+            inicioLibParcial: extractCellClockHHMM(valeSheet[`O${r}`]),
+            fimLibParcial: extractCellClockHHMM(valeSheet[`P${r}`]),
+            duracaoLibParcialMin,
+            responsavelLibParcial: String(valeSheet[`R${r}`]?.v ?? '').trim(),
+            justificativaLibParcial: String(valeSheet[`S${r}`]?.v ?? '').trim(),
+            equipamentoBase: equipamentoBase || equipamento,
+            dataProg: dataProg || dataExec || targetCycle.startIso,
+            horaInicioProg,
+            horaFimProg,
+            duracaoProgMin,
+            equipamento,
+            dataExec: dataExec || dataProg || targetCycle.startIso,
+            inicioExec: extractCellClockHHMM(valeSheet[`AA${r}`]),
+            fimExec: extractCellClockHHMM(valeSheet[`AB${r}`]),
+            duracaoExecMin,
+            aderenciaStatus: String(valeSheet[`AD${r}`]?.v ?? '').trim(),
+            intersecaoPct: aeNum !== null ? (aeNum > 1 ? aeNum / 100 : aeNum) : 0,
+            responsavelOperacao: String(valeSheet[`AF${r}`]?.v ?? '').trim(),
+            aderenciaRatio,
+            hasAderenciaValor,
+            om: String(valeSheet[`AH${r}`]?.v ?? '').trim(),
+            mobParserVersion: 2,
+          });
+        } else if (compactCols) {
+          const cOs = valeSheet[`${compactCols.os}${r}`];
+          const cEq = valeSheet[`${compactCols.equip}${r}`];
+          if (!cOs && !cEq) {
+            emptyStreak++;
+            if (emptyStreak > 40) break;
+            continue;
+          }
+          emptyStreak = 0;
+
+          const os = String(cOs?.w ?? cOs?.v ?? '').trim();
+          const equipamento = String(cEq?.w ?? cEq?.v ?? '').trim();
+          if (!os && !equipamento) continue;
+
+          const dataProg = extractCellDateIso(
+            valeSheet[`${compactCols.dataProg}${r}`],
+            is1904,
+            targetCycle.year
+          );
+          if (dataProg) {
+            const ck = getCycleKeyForDate(dataProg);
+            dateVotes.set(ck, (dateVotes.get(ck) || 0) + 1);
+          }
+
+          const durProgCell = valeSheet[`${compactCols.durProg}${r}`];
+          const durExecCell = valeSheet[`${compactCols.durExec}${r}`];
+          const durLibCell = valeSheet[`${compactCols.durLib}${r}`];
+
+          const duracaoProgMin = durProgCell
+            ? parseDurationToMinutes(durProgCell.v ?? durProgCell.w)
+            : 0;
+          const duracaoExecMin = durExecCell
+            ? parseDurationToMinutes(durExecCell.v ?? durExecCell.w)
+            : 0;
+          const duracaoLibParcialMin = durLibCell
+            ? parseDurationToMinutes(durLibCell.v ?? durLibCell.w)
+            : 0;
+
+          const cellPct = valeSheet[`${compactCols.pctVale}${r}`];
+          const rawPctStr = cellPct ? String(cellPct.w ?? cellPct.v ?? '').trim() : '';
+          const pctNum =
+            cellPct && rawPctStr !== '' && rawPctStr !== '-' && !rawPctStr.toUpperCase().includes('SEM')
+              ? extractCellNumber(cellPct)
+              : null;
+
+          bdVale.push({
+            id: `vale-${r}-${Math.random().toString(36).slice(2, 7)}`,
+            os,
+            tipo: String(valeSheet[`${compactCols.tipo}${r}`]?.v ?? 'Spot').trim(),
+            dono: String(valeSheet[`${compactCols.dono}${r}`]?.v ?? 'BUSATO').trim(),
+            ga: String(valeSheet[`${compactCols.ga}${r}`]?.v ?? '').trim(),
+            gg: '',
+            semana: '',
+            duracaoLibParcialMin,
+            justificativaLibParcial: String(
+              valeSheet[`${compactCols.justLib}${r}`]?.v ?? ''
+            ).trim(),
+            dataProg: dataProg || targetCycle.startIso,
+            horaInicioProg: extractCellClockHHMM(valeSheet[`${compactCols.iniProg}${r}`]),
+            horaFimProg: extractCellClockHHMM(valeSheet[`${compactCols.fimProg}${r}`]),
+            duracaoProgMin,
+            equipamento,
+            dataExec: dataProg || targetCycle.startIso,
+            inicioExec: extractCellClockHHMM(valeSheet[`${compactCols.iniExec}${r}`]),
+            fimExec: extractCellClockHHMM(valeSheet[`${compactCols.fimExec}${r}`]),
+            duracaoExecMin,
+            aderenciaStatus: String(valeSheet[`${compactCols.statusAd}${r}`]?.v ?? '').trim(),
+            intersecaoPct: 0,
+            aderenciaRatio: pctNum !== null ? (pctNum > 1 ? pctNum / 100 : Math.max(0, pctNum)) : 0,
+            hasAderenciaValor: pctNum !== null,
+            mobParserVersion: 2,
+          });
         }
-        emptyStreak = 0;
-
-        const os = String(cA?.w ?? cA?.v ?? '').trim();
-        const equipamento = String(cT?.w ?? cT?.v ?? '').trim();
-        if (!os && !equipamento) continue;
-
-        const dataProg = extractCellDateIso(valeSheet[`F${r}`], is1904, targetCycle.year);
-        const dataExec = extractCellDateIso(valeSheet[`Z${r}`], is1904, targetCycle.year);
-        const refValeDate = dataExec || dataProg;
-        if (refValeDate) {
-          const ck = getCycleKeyForDate(refValeDate);
-          dateVotes.set(ck, (dateVotes.get(ck) || 0) + 1);
-        }
-
-        const durProgCell = valeSheet[`I${r}`] || valeSheet[`N${r}`];
-        const durExecCell = valeSheet[`AC${r}`];
-        const durLibCell = valeSheet[`Q${r}`];
-
-        const duracaoProgMin = durProgCell
-          ? parseDurationToMinutes(durProgCell.v ?? durProgCell.w)
-          : 0;
-        const duracaoExecMin = durExecCell
-          ? parseDurationToMinutes(durExecCell.v ?? durExecCell.w)
-          : 0;
-        const duracaoLibParcialMin = durLibCell
-          ? parseDurationToMinutes(durLibCell.v ?? durLibCell.w)
-          : 0;
-
-        const agNum = extractCellNumber(valeSheet[`AG${r}`]);
-        const aeNum = extractCellNumber(valeSheet[`AE${r}`]);
-
-        bdVale.push({
-          id: `vale-${r}-${Math.random().toString(36).slice(2, 7)}`,
-          os,
-          tipo: String(valeSheet[`B${r}`]?.v ?? 'Spot').trim(),
-          dono: String(valeSheet[`C${r}`]?.v ?? 'BUSATO').trim(),
-          ga: String(valeSheet[`D${r}`]?.v ?? '').trim(),
-          gg: String(valeSheet[`E${r}`]?.v ?? '').trim(),
-          dataProg: dataProg || dataExec || targetCycle.startIso,
-          horaInicioProg: extractCellClockHHMM(valeSheet[`G${r}`]),
-          horaFimProg: extractCellClockHHMM(valeSheet[`H${r}`]),
-          duracaoProgMin,
-          semana: String(valeSheet[`J${r}`]?.v ?? '').trim(),
-          inicioLibParcial: extractCellClockHHMM(valeSheet[`O${r}`]),
-          fimLibParcial: extractCellClockHHMM(valeSheet[`P${r}`]),
-          duracaoLibParcialMin,
-          responsavelLibParcial: String(valeSheet[`R${r}`]?.v ?? '').trim(),
-          justificativaLibParcial: String(valeSheet[`S${r}`]?.v ?? '').trim(),
-          equipamento,
-          dataExec: dataExec || dataProg || targetCycle.startIso,
-          inicioExec: extractCellClockHHMM(valeSheet[`AA${r}`]),
-          fimExec: extractCellClockHHMM(valeSheet[`AB${r}`]),
-          duracaoExecMin,
-          aderenciaStatus: String(valeSheet[`AD${r}`]?.v ?? '').trim(),
-          intersecaoPct: aeNum !== null ? (aeNum > 1 ? aeNum / 100 : aeNum) : 0,
-          aderenciaRatio: agNum !== null ? (agNum > 1 ? agNum / 100 : agNum) : 0,
-        });
       }
     }
   }

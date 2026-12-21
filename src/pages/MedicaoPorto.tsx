@@ -56,10 +56,14 @@ import {
   type DfCycleParams,
   type QqpCycleOverride,
   type MemoriaItemComplementar,
+  type MobSemApontamentoMode,
+  type CcoReconciliationRef,
+  type CcoLinhaSummaryRef,
 } from '@/lib/medicao-porto-service';
 import {
   exportMedicaoPortoExcelExecutive,
   exportMedicaoPortoPdfExecutive,
+  exportMobValeAuditExcel,
   type MedicaoExportMode,
 } from '@/lib/medicao-porto-reports';
 import { LancamentosTab } from '@/components/medicao-porto/LancamentosTab';
@@ -67,6 +71,11 @@ import { DfTab } from '@/components/medicao-porto/DfTab';
 import { BdValeTab } from '@/components/medicao-porto/BdValeTab';
 import { MemoriaCalculoTab } from '@/components/medicao-porto/MemoriaCalculoTab';
 import { loadGestaoEquipamentos } from '@/lib/equipamentos-service';
+import {
+  fetchRegistros,
+  fetchCcoDfMensalCiclo,
+  resolveLinhaAtendimentoForRecord,
+} from '@/lib/busato-service';
 
 const SUB_TABS = [
   {
@@ -115,6 +124,8 @@ export default function MedicaoPorto() {
   const [colaboradores, setColaboradores] = useState<ColaboradorOption[]>([]);
   const [registeredPlates, setRegisteredPlates] = useState<string[]>([]);
   const [plateOperatorMap, setPlateOperatorMap] = useState<Record<string, string>>({});
+  const [ccoRecords, setCcoRecords] = useState<CcoReconciliationRef[]>([]);
+  const [ccoByQqp, setCcoByQqp] = useState<Record<string, CcoLinhaSummaryRef>>({});
 
   const activeTab: SubTabId = useMemo(() => {
     const found = SUB_TABS.find((t) => t.id === tab);
@@ -190,7 +201,7 @@ export default function MedicaoPorto() {
     };
   }, []);
 
-  // Carrega dados do ciclo 21..20 selecionado
+  // Carrega dados do ciclo 21..20 selecionado + espelho do CCO Operacional do ciclo p/ conciliação automática com MOB Vale
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -204,10 +215,80 @@ export default function MedicaoPorto() {
       .catch(() => {
         if (active) setLoading(false);
       });
+
+    Promise.all([
+      fetchRegistros({
+        dataInicio: cycle.startIso,
+        dataFim: cycle.endIso,
+        limit: '5000',
+      }).catch(() => ({ total: 0, registros: [] })),
+      fetchCcoDfMensalCiclo(cycleKey).catch(() => null),
+    ]).then(([regRes, ccoDf]) => {
+      if (!active) return;
+      const validRegs = (regRes.registros || []).filter((r) => r.statusCodigo !== 'CANCELADA');
+      const mappedRegs: CcoReconciliationRef[] = validRegs.map((r) => {
+        const resolved = resolveLinhaAtendimentoForRecord(r);
+        const minProg = Math.round((r.horasProgramadas || 10.5) * 60);
+        const minPerd = Math.min(minProg, Math.max(0, Number(r.minutosCorretiva) || 0));
+        const minAtend = Math.max(0, minProg - minPerd);
+        const placaEfetiva =
+          r.placaReserva && String(r.placaReserva).trim() !== ''
+            ? String(r.placaReserva).trim().toUpperCase()
+            : String(r.placaPrincipal || 'S/PLACA').trim().toUpperCase();
+        const isNoite = String(r.horarioProgramadoApresentacao || '07:00') >= '18:00';
+
+        let resumo = 'Operando normal';
+        if (r.statusApresentacao === 'NAO_APRESENTOU') {
+          resumo = r.motivoAtrasoApresentacao || 'Não se apresentou';
+        } else if ((r.corretivas || []).length > 0) {
+          resumo = r.corretivas.map((c) => `${c.motivo} (${c.duracaoMin}m)`).join('; ');
+        } else if (r.statusApresentacao === 'ATRASADO') {
+          resumo = `Atraso +${r.atrasoMinutos || 0}m`;
+        }
+
+        return {
+          id: r.id,
+          data: r.data,
+          ordemServico: r.ordemServico || '',
+          tagContrato: resolved.tagContrato || '',
+          linhaNome: resolved.linhaNome,
+          placaAtendendo: placaEfetiva,
+          placaTitular: r.placaPrincipal || '',
+          placaReserva: r.placaReserva,
+          operador: r.operador || '',
+          frenteServico: r.frenteServico || '',
+          horarioInicio: r.horarioProgramadoApresentacao || (isNoite ? '19:00' : '07:00'),
+          isNoite,
+          horasProgramadasMin: minProg,
+          perdaMin: minPerd,
+          horasAtendidasMin: minAtend,
+          statusApresentacao: r.statusApresentacao,
+          resumoOcorrencia: resumo,
+        };
+      });
+
+      const summaryMap: Record<string, CcoLinhaSummaryRef> = {};
+      if (ccoDf?.rows) {
+        for (const row of ccoDf.rows) {
+          const key = row.tipoQqp.trim().toUpperCase();
+          summaryMap[key] = {
+            tipoQqp: row.tipoQqp,
+            turnosCount: row.turnosApontadosCco,
+            perdasCcoMin: row.jaPerdiCcoMin,
+            aderenciaCcoRatio: row.aderenciaCcoRatio,
+            placasResumo: (row.placasRodaramCco || []).map((p) => p.placa).slice(0, 3).join(', '),
+          };
+        }
+      }
+
+      setCcoRecords(mappedRegs);
+      setCcoByQqp(summaryMap);
+    });
+
     return () => {
       active = false;
     };
-  }, [cycleKey]);
+  }, [cycleKey, cycle.startIso, cycle.endIso]);
 
   const persistUpdate = useCallback(
     async (updater: (prev: MedicaoPortoCyclePayload) => MedicaoPortoCyclePayload) => {
@@ -229,12 +310,9 @@ export default function MedicaoPorto() {
   );
 
   const effectiveCatalog = useMemo(() => {
-    const extraNames = [
-      ...computedLancamentos.map((l) => l.tipoQqp),
-      ...(payload?.bdVale || []).map((v) => v.equipamento),
-    ];
+    const extraNames = computedLancamentos.map((l) => l.tipoQqp);
     return buildEffectiveCatalog(payload?.qqpOverrides || {}, extraNames);
-  }, [payload?.qqpOverrides, computedLancamentos, payload?.bdVale]);
+  }, [payload?.qqpOverrides, computedLancamentos]);
 
   const dfResult = useMemo(
     () =>
@@ -247,10 +325,14 @@ export default function MedicaoPorto() {
           preventivaMfeMin: 240,
           preventivaTpmMin: 240,
           fonteAderenciaMemoria: 'BUSATO',
+          modoSemApontamentoVale: 'OFICIAL_AG',
         }
       ),
     [cycle, effectiveCatalog, computedLancamentos, payload?.dfParams]
   );
+
+  const modoSemApontamentoVale: MobSemApontamentoMode =
+    payload?.dfParams?.modoSemApontamentoVale || 'OFICIAL_AG';
 
   const valeResult = useMemo(
     () =>
@@ -258,9 +340,24 @@ export default function MedicaoPorto() {
         effectiveCatalog,
         computedLancamentos,
         payload?.bdVale || [],
-        dfResult.rows
+        dfResult.rows,
+        {
+          cycle,
+          modoSemApontamento: modoSemApontamentoVale,
+          ccoRecords,
+          ccoByQqp,
+        }
       ),
-    [effectiveCatalog, computedLancamentos, payload?.bdVale, dfResult.rows]
+    [
+      effectiveCatalog,
+      computedLancamentos,
+      payload?.bdVale,
+      dfResult.rows,
+      cycle,
+      modoSemApontamentoVale,
+      ccoRecords,
+      ccoByQqp,
+    ]
   );
 
   const memoria = useMemo(
@@ -904,8 +1001,16 @@ export default function MedicaoPorto() {
                   cycle={cycle}
                   bdVale={payload.bdVale}
                   valeResult={valeResult}
+                  modoSemApontamento={modoSemApontamentoVale}
                   canEdit={canWrite}
+                  onChangeModoSemApontamento={(modo) =>
+                    handleUpdateDfParams({ modoSemApontamentoVale: modo })
+                  }
                   onImportValeFile={(f) => handleImportExcel(f, 'ONLY_VALE')}
+                  onExportMobAuditExcel={() => {
+                    exportMobValeAuditExcel(cycle, valeResult);
+                    toast.success(`Auditoria MOB da Vale (${cycle.label}) exportada em Excel!`);
+                  }}
                   onApplyValeAderenciaToMemoria={handleApplyValeAderencia}
                   onClearVale={() => {
                     if (window.confirm('Limpar os registros importados do BD Vale neste ciclo?')) {

@@ -939,7 +939,17 @@ export function exportMedicaoPortoExcelExecutive(
       setCell(wsVale, r, 12, v.fimExec, makeCellStyle(zebra, 'center'));
       setCell(wsVale, r, 13, formatMinutesToHHMM(v.duracaoExecMin), makeCellStyle(zebra, 'center'));
       setCell(wsVale, r, 14, v.aderenciaStatus, makeCellStyle(zebra, 'center'));
-      setCell(wsVale, r, 15, v.aderenciaRatio, makeCellStyle(zebra, 'right', true, ratioToTone(v.aderenciaRatio), '0.00%'));
+      if (v.hasAderenciaValor === false) {
+        setCell(wsVale, r, 15, '-', makeCellStyle(zebra, 'center', true, 'purple'));
+      } else {
+        setCell(
+          wsVale,
+          r,
+          15,
+          v.aderenciaRatio,
+          makeCellStyle(zebra, 'right', true, ratioToTone(v.aderenciaRatio), '0.00%')
+        );
+      }
     });
     wsVale['!ref'] = XLSX.utils.encode_range({
       s: { r: 0, c: 0 },
@@ -1412,4 +1422,576 @@ export async function exportMedicaoPortoPdfExecutive(
 
   const suffix = isCompleto ? 'Executivo' : 'Operacional_Habitual';
   doc.save(`Relatorio_Fechamento_Porto_${cycle.key}_${suffix}.pdf`);
+}
+
+// ============================================================================
+// 3. EXPORTAÇÃO DEDICADA DE AUDITORIA & VERIFICAÇÕES DO MOB DA VALE (.XLSX)
+// ============================================================================
+
+export function exportMobValeAuditExcel(
+  cycle: MedicaoCycle,
+  valeResult: ValeComparisonResult
+): void {
+  const wb = XLSX.utils.book_new();
+  const emitidoEm = nowBrStamp();
+  const { summary, byEquipment, evaluatedMobRows } = valeResult;
+  const modoLabel =
+    summary.modoSemApontamento === 'RIGOROSO_PERDA'
+      ? 'Simulação Rigorosa (O.S. Sem AG contadas como Perda)'
+      : 'Oficial Coluna AG (Ignora O.S. Sem Fechamento no MOB)';
+
+  // ── ABA 1: RESUMO ADERÊNCIA MOB POR LINHA ──
+  {
+    const ws: XLSX.WorkSheet = {};
+    const merges: XLSX.Range[] = [];
+    const headers = [
+      '#',
+      'Linha Contratual (FROTA QQP)',
+      'Modalidade',
+      'Frente',
+      'Turno',
+      'Dias MOB',
+      'O.S. MOB',
+      'Prev. 1h',
+      'Meta Ciclo',
+      'Franquia 5%',
+      'Prog. MOB (X)',
+      'Exec. Reconhecida',
+      'Perda Confirmada (c/ AG)',
+      'Sem Fechamento (AG Branco)',
+      'Saldo Franquia 95%',
+      'DF Vale Oficial (Col. AG)',
+      'DF Vale Rigorosa (c/ Sem AG)',
+      'Fator Medição Vale',
+      'Fonte Interna',
+      'Perda Interna',
+      'DF Interna %',
+      'Dif. (p.p.)',
+      'Status Meta 95%',
+    ];
+    const maxCol = headers.length - 1;
+
+    fillMergedBanner(
+      ws,
+      merges,
+      0,
+      maxCol,
+      `BUSATO TRANSPORTES — AUDITORIA DE ADERÊNCIA MOB DA VALE (${cycle.fullLabel.toUpperCase()})`,
+      STYLE_BANNER
+    );
+    fillMergedBanner(
+      ws,
+      merges,
+      1,
+      maxCol,
+      `Registros MOB: ${summary.totalRows} (${summary.spotRowsCount} Spot • ${summary.extraRowsCount} Extra)   |   Critério Ativo: ${modoLabel}   |   Emitido em: ${emitidoEm}`,
+      STYLE_SUBBANNER
+    );
+
+    headers.forEach((h, idx) => setCell(ws, 2, idx, h, STYLE_TH));
+
+    let r = 3;
+    byEquipment.forEach((eq, idx) => {
+      const zebra = idx % 2 === 1;
+      const adAtiva = eq.aderenciaValeCalculadaRatio;
+      const toneVale: BadgeTone =
+        adAtiva === null ? 'gray' : ratioToTone(adAtiva);
+
+      let c = 0;
+      setCell(ws, r, c++, eq.ordem, makeCellStyle(zebra, 'center', false, undefined, '#,##0'));
+      setCell(ws, r, c++, eq.tipoQqp, makeCellStyle(zebra, 'left', true));
+      setCell(
+        ws,
+        r,
+        c++,
+        eq.modalidade === 'HABITUAL' ? 'HABITUAL' : 'EXTRA / EVENTUAL',
+        makeCellStyle(zebra, 'center', true, eq.modalidade === 'HABITUAL' ? 'blue' : 'purple')
+      );
+      setCell(ws, r, c++, eq.frente, makeCellStyle(zebra, 'center', true));
+      setCell(ws, r, c++, eq.turno, makeCellStyle(zebra, 'center'));
+      setCell(
+        ws,
+        r,
+        c++,
+        `${eq.diasCobertosVale}/${eq.diasEsperadosCiclo}`,
+        makeCellStyle(
+          zebra,
+          'center',
+          eq.diasFaltantesVale.length > 0,
+          eq.diasFaltantesVale.length > 0 ? 'amber' : undefined
+        )
+      );
+      setCell(ws, r, c++, eq.osCountVale, makeCellStyle(zebra, 'center', false, undefined, '#,##0'));
+      setCell(ws, r, c++, eq.diasPreventiva1hCount, makeCellStyle(zebra, 'center', false, undefined, '#,##0'));
+      setCell(ws, r, c++, formatMinutesToHHMM(eq.metaContratualMin), makeCellStyle(zebra, 'right'));
+      setCell(ws, r, c++, formatMinutesToHHMM(eq.limitePerda5PctMin), makeCellStyle(zebra, 'right'));
+      setCell(ws, r, c++, formatMinutesToHHMM(eq.horasProgValeMin), makeCellStyle(zebra, 'right', true));
+      setCell(ws, r, c++, formatMinutesToHHMM(eq.horasExecValeMin), makeCellStyle(zebra, 'right', true, 'green'));
+      setCell(
+        ws,
+        r,
+        c++,
+        formatMinutesToHHMM(eq.perdasConfirmadasValeMin),
+        makeCellStyle(
+          zebra,
+          'right',
+          eq.perdasConfirmadasValeMin > 0,
+          eq.perdasConfirmadasValeMin > 0 ? 'amber' : undefined
+        )
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        formatMinutesToHHMM(eq.horasSemApontamentoValeMin),
+        makeCellStyle(
+          zebra,
+          'right',
+          eq.horasSemApontamentoValeMin > 0,
+          eq.horasSemApontamentoValeMin > 0 ? 'purple' : undefined
+        )
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        formatMinutesToHHMM(eq.saldoFranquia95ValeMin),
+        makeCellStyle(
+          zebra,
+          'right',
+          true,
+          eq.saldoFranquia95ValeMin < 0 ? 'red' : 'green'
+        )
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        eq.aderenciaDfOficialRatio !== null ? eq.aderenciaDfOficialRatio : '-',
+        makeCellStyle(
+          zebra,
+          'right',
+          true,
+          eq.aderenciaDfOficialRatio !== null ? ratioToTone(eq.aderenciaDfOficialRatio) : undefined,
+          eq.aderenciaDfOficialRatio !== null ? '0.00%' : undefined
+        )
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        eq.aderenciaDfRigorosaRatio !== null ? eq.aderenciaDfRigorosaRatio : '-',
+        makeCellStyle(
+          zebra,
+          'right',
+          false,
+          eq.aderenciaDfRigorosaRatio !== null ? ratioToTone(eq.aderenciaDfRigorosaRatio) : undefined,
+          eq.aderenciaDfRigorosaRatio !== null ? '0.00%' : undefined
+        )
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        Number(eq.qntAderenciaMedicaoVale.toFixed(3)),
+        makeCellStyle(zebra, 'right', true, toneVale, '0.000')
+      );
+      setCell(ws, r, c++, eq.fonteInternaAtiva, makeCellStyle(zebra, 'center', true));
+      setCell(ws, r, c++, formatMinutesToHHMM(eq.perdasInternasAtivasMin), makeCellStyle(zebra, 'right'));
+      setCell(
+        ws,
+        r,
+        c++,
+        eq.aderenciaInternaAtivaRatio,
+        makeCellStyle(zebra, 'right', true, undefined, '0.00%')
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        adAtiva !== null ? eq.deltaAderenciaPctPoints / 100 : '-',
+        makeCellStyle(
+          zebra,
+          'right',
+          Math.abs(eq.deltaAderenciaPctPoints) > 0.5,
+          Math.abs(eq.deltaAderenciaPctPoints) > 0.5 ? 'amber' : undefined,
+          adAtiva !== null ? '+0.00%;-0.00%;0.00%' : undefined
+        )
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        adAtiva === null
+          ? 'SEM DADOS'
+          : adAtiva >= 0.95
+          ? 'NA META (≥ 95%)'
+          : 'GLOSA (< 95%)',
+        makeCellStyle(zebra, 'center', true, toneVale)
+      );
+      r++;
+    });
+
+    ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: r - 1, c: maxCol } });
+    ws['!merges'] = merges;
+    ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 2, c: 0 }, e: { r: r - 1, c: maxCol } }) };
+    ws['!rows'] = [{ hpt: 26 }, { hpt: 20 }, { hpt: 26 }];
+    ws['!cols'] = [
+      { wch: 5 },
+      { wch: 50 },
+      { wch: 16 },
+      { wch: 8 },
+      { wch: 8 },
+      { wch: 10 },
+      { wch: 9 },
+      { wch: 9 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 13 },
+      { wch: 15 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 15 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 13 },
+      { wch: 12 },
+      { wch: 13 },
+      { wch: 13 },
+      { wch: 12 },
+      { wch: 16 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Resumo Aderência MOB');
+  }
+
+  // ── ABA 2: OCORRÊNCIAS, PERDAS & CONTESTAÇÕES ──
+  {
+    const ws: XLSX.WorkSheet = {};
+    const auditRows = evaluatedMobRows.filter(
+      (x) =>
+        x.classificacaoMob !== 'INTEGRAL_100' ||
+        x.isExecMaiorQueProg ||
+        x.temDivergenciaBaseProg ||
+        x.modalidadeLinha === 'EXTRA_EVENTUAL' ||
+        String(x.tipo || '').toUpperCase() === 'EXTRA'
+    );
+
+    const headers = [
+      'Classificação MOB',
+      'OS',
+      'Tipo',
+      'Data Prog.',
+      'Equipamento',
+      'Baseline Início/Fim',
+      'Prog. Início/Fim',
+      'Dur. Prog.',
+      'Exec. Início/Fim',
+      'Dur. Exec. Bruta',
+      'Exec. Reconhecida',
+      'Perda Confirmada',
+      'Pendente Sem AG',
+      '% Aderência Vale',
+      'Atraso Início',
+      'Parada Interna',
+      'Saída Antecip.',
+      'Excedente Fora Janela',
+      'Placa CCO',
+      'Operador CCO',
+      'Contestável?',
+      'Diagnóstico / Motivo Contestação',
+    ];
+    headers.forEach((h, idx) => setCell(ws, 0, idx, h, STYLE_TH));
+
+    auditRows.forEach((ev, idx) => {
+      const r = idx + 1;
+      const zebra = idx % 2 === 1;
+      const tone: BadgeTone =
+        ev.classificacaoMob === 'GLOSA_ZERO'
+          ? 'red'
+          : ev.classificacaoMob === 'SEM_APONTAMENTO_VALE'
+          ? 'purple'
+          : ev.classificacaoMob === 'PARCIAL'
+          ? 'amber'
+          : 'blue';
+
+      let c = 0;
+      setCell(ws, r, c++, ev.classificacaoMob, makeCellStyle(zebra, 'center', true, tone));
+      setCell(ws, r, c++, ev.os, makeCellStyle(zebra, 'center', true));
+      setCell(ws, r, c++, ev.tipo, makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, formatIsoToBr(ev.dataProg), makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, ev.equipamento, makeCellStyle(zebra, 'left', true));
+      setCell(
+        ws,
+        r,
+        c++,
+        ev.horaInicioBase ? `${ev.horaInicioBase}–${ev.horaFimBase}` : '—',
+        makeCellStyle(zebra, 'center')
+      );
+      setCell(ws, r, c++, `${ev.horaInicioProg}–${ev.horaFimProg}`, makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, formatMinutesToHHMM(ev.duracaoProgMin), makeCellStyle(zebra, 'right'));
+      setCell(
+        ws,
+        r,
+        c++,
+        ev.inicioExec ? `${ev.inicioExec}–${ev.fimExec}` : '—',
+        makeCellStyle(zebra, 'center')
+      );
+      setCell(ws, r, c++, formatMinutesToHHMM(ev.duracaoExecMin), makeCellStyle(zebra, 'right'));
+      setCell(ws, r, c++, formatMinutesToHHMM(ev.execReconhecidaMin), makeCellStyle(zebra, 'right', true));
+      setCell(
+        ws,
+        r,
+        c++,
+        formatMinutesToHHMM(ev.perdaConfirmadaMin, false),
+        makeCellStyle(zebra, 'right', ev.perdaConfirmadaMin > 0, ev.perdaConfirmadaMin > 0 ? 'red' : undefined)
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        formatMinutesToHHMM(ev.pendenteSemApontamentoMin, false),
+        makeCellStyle(zebra, 'right', ev.pendenteSemApontamentoMin > 0, ev.pendenteSemApontamentoMin > 0 ? 'purple' : undefined)
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        ev.hasAgPreenchido ? ev.aderenciaRatio : 'SEM AG',
+        makeCellStyle(
+          zebra,
+          ev.hasAgPreenchido ? 'right' : 'center',
+          true,
+          ev.hasAgPreenchido ? ratioToTone(ev.aderenciaRatio) : 'purple',
+          ev.hasAgPreenchido ? '0.00%' : undefined
+        )
+      );
+      setCell(ws, r, c++, formatMinutesToHHMM(ev.atrasoInicioMin, false), makeCellStyle(zebra, 'right'));
+      setCell(ws, r, c++, formatMinutesToHHMM(ev.paradaInternaMin, false), makeCellStyle(zebra, 'right'));
+      setCell(ws, r, c++, formatMinutesToHHMM(ev.saidaAntecipadaMin, false), makeCellStyle(zebra, 'right'));
+      setCell(ws, r, c++, formatMinutesToHHMM(ev.excedenteForaJanelaMin, false), makeCellStyle(zebra, 'right'));
+      setCell(ws, r, c++, ev.ccoPlaca || '', makeCellStyle(zebra, 'center', true));
+      setCell(ws, r, c++, ev.ccoOperador || '', makeCellStyle(zebra, 'left'));
+      setCell(
+        ws,
+        r,
+        c++,
+        ev.contestavel ? 'SIM — CONTESTAR' : '',
+        makeCellStyle(zebra, 'center', ev.contestavel, ev.contestavel ? 'amber' : undefined)
+      );
+      setCell(
+        ws,
+        r,
+        c++,
+        ev.motivoContestacao
+          ? `${ev.diagnosticoCurto} | ${ev.motivoContestacao}`
+          : ev.diagnosticoCurto,
+        makeCellStyle(zebra, 'left')
+      );
+    });
+
+    ws['!ref'] = XLSX.utils.encode_range({
+      s: { r: 0, c: 0 },
+      e: { r: Math.max(1, auditRows.length), c: headers.length - 1 },
+    });
+    ws['!autofilter'] = { ref: ws['!ref'] };
+    ws['!cols'] = [
+      { wch: 22 },
+      { wch: 14 },
+      { wch: 9 },
+      { wch: 12 },
+      { wch: 48 },
+      { wch: 15 },
+      { wch: 15 },
+      { wch: 11 },
+      { wch: 15 },
+      { wch: 13 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 15 },
+      { wch: 12 },
+      { wch: 22 },
+      { wch: 16 },
+      { wch: 56 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Auditoria & Contestações');
+  }
+
+  // ── ABA 3: MATRIZ DIÁRIA MOB (21..20) ──
+  {
+    const ws: XLSX.WorkSheet = {};
+    const headers = [
+      'Linha Contratual (QQP)',
+      'Frente',
+      'Turno',
+      ...cycle.dates.map((d) => formatShortDayMonth(d)),
+      'Perda Confirmada',
+      'Sem AG',
+      'DF Oficial %',
+    ];
+    headers.forEach((h, idx) => setCell(ws, 0, idx, h, STYLE_TH));
+
+    byEquipment.forEach((eq, idx) => {
+      const r = idx + 1;
+      const zebra = idx % 2 === 1;
+      let c = 0;
+      setCell(ws, r, c++, eq.tipoQqp, makeCellStyle(zebra, 'left', true));
+      setCell(ws, r, c++, eq.frente, makeCellStyle(zebra, 'center', true));
+      setCell(ws, r, c++, eq.turno, makeCellStyle(zebra, 'center'));
+
+      for (const dt of cycle.dates) {
+        const prog = eq.progValePorDiaMin[dt] || 0;
+        const loss = eq.perdasValePorDiaMin[dt] || 0;
+        const semAg = eq.semApontamentoPorDiaMin[dt] || 0;
+        if (prog === 0) {
+          setCell(
+            ws,
+            r,
+            c++,
+            eq.modalidade === 'HABITUAL' ? 'FALTA' : '',
+            makeCellStyle(zebra, 'center', eq.modalidade === 'HABITUAL', eq.modalidade === 'HABITUAL' ? 'amber' : undefined)
+          );
+        } else if (semAg > 0) {
+          setCell(ws, r, c++, 'S/AG', makeCellStyle(zebra, 'center', true, 'purple'));
+        } else if (loss > 0) {
+          setCell(ws, r, c++, formatMinutesToHHMM(loss), makeCellStyle(zebra, 'center', true, 'red'));
+        } else {
+          setCell(ws, r, c++, 'OK', makeCellStyle(zebra, 'center', false, 'green'));
+        }
+      }
+
+      setCell(ws, r, c++, formatMinutesToHHMM(eq.perdasConfirmadasValeMin), makeCellStyle(zebra, 'right', true));
+      setCell(ws, r, c++, formatMinutesToHHMM(eq.horasSemApontamentoValeMin), makeCellStyle(zebra, 'right'));
+      setCell(
+        ws,
+        r,
+        c++,
+        eq.aderenciaDfOficialRatio !== null ? eq.aderenciaDfOficialRatio : '-',
+        makeCellStyle(
+          zebra,
+          'right',
+          true,
+          eq.aderenciaDfOficialRatio !== null ? ratioToTone(eq.aderenciaDfOficialRatio) : undefined,
+          eq.aderenciaDfOficialRatio !== null ? '0.00%' : undefined
+        )
+      );
+    });
+
+    ws['!ref'] = XLSX.utils.encode_range({
+      s: { r: 0, c: 0 },
+      e: { r: Math.max(1, byEquipment.length), c: headers.length - 1 },
+    });
+    ws['!cols'] = [
+      { wch: 48 },
+      { wch: 8 },
+      { wch: 8 },
+      ...cycle.dates.map(() => ({ wch: 6.5 })),
+      { wch: 15 },
+      { wch: 12 },
+      { wch: 13 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Cobertura Diária 21 a 20');
+  }
+
+  // ── ABA 4: ESPELHO COMPLETO MOB (1.611 LINHAS) ──
+  {
+    const ws: XLSX.WorkSheet = {};
+    const headers = [
+      'OS',
+      'Tipo',
+      'Semana',
+      'Dur. Solic. (I)',
+      'Base Início/Fim',
+      'Dur. Base (N)',
+      'Data Prog. (U)',
+      'Prog. Início (V)',
+      'Prog. Fim (W)',
+      'Dur. Prog. (X)',
+      'Equipamento (Y)',
+      'Exec. Início (AA)',
+      'Exec. Fim (AB)',
+      'Dur. Exec. (AC)',
+      'Exec. Reconhecida',
+      'Atendimento (AD)',
+      'Aderência (AG)',
+      'Classificação',
+      'Diagnóstico',
+    ];
+    headers.forEach((h, idx) => setCell(ws, 0, idx, h, STYLE_TH));
+
+    evaluatedMobRows.forEach((v, idx) => {
+      const r = idx + 1;
+      const zebra = idx % 2 === 1;
+      let c = 0;
+      setCell(ws, r, c++, v.os, makeCellStyle(zebra, 'center', true));
+      setCell(ws, r, c++, v.tipo, makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, v.semana || '', makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, formatMinutesToHHMM(v.duracaoSolicMin ?? v.duracaoProgMin), makeCellStyle(zebra, 'right'));
+      setCell(
+        ws,
+        r,
+        c++,
+        v.horaInicioBase ? `${v.horaInicioBase}–${v.horaFimBase}` : '',
+        makeCellStyle(zebra, 'center')
+      );
+      setCell(ws, r, c++, formatMinutesToHHMM(v.duracaoBaseMin ?? v.duracaoProgMin), makeCellStyle(zebra, 'right'));
+      setCell(ws, r, c++, formatIsoToBr(v.dataProg), makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, v.horaInicioProg, makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, v.horaFimProg, makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, formatMinutesToHHMM(v.duracaoProgMin), makeCellStyle(zebra, 'right', true));
+      setCell(ws, r, c++, v.equipamento, makeCellStyle(zebra, 'left', true));
+      setCell(ws, r, c++, v.inicioExec || '', makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, v.fimExec || '', makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, formatMinutesToHHMM(v.duracaoExecMin), makeCellStyle(zebra, 'right'));
+      setCell(ws, r, c++, formatMinutesToHHMM(v.execReconhecidaMin), makeCellStyle(zebra, 'right', true));
+      setCell(ws, r, c++, v.aderenciaStatus, makeCellStyle(zebra, 'center'));
+      if (!v.hasAgPreenchido) {
+        setCell(ws, r, c++, 'SEM AG', makeCellStyle(zebra, 'center', true, 'purple'));
+      } else {
+        setCell(
+          ws,
+          r,
+          c++,
+          v.aderenciaRatio,
+          makeCellStyle(zebra, 'right', true, ratioToTone(v.aderenciaRatio), '0.00%')
+        );
+      }
+      setCell(ws, r, c++, v.classificacaoMob, makeCellStyle(zebra, 'center'));
+      setCell(ws, r, c++, v.diagnosticoCurto, makeCellStyle(zebra, 'left'));
+    });
+
+    ws['!ref'] = XLSX.utils.encode_range({
+      s: { r: 0, c: 0 },
+      e: { r: Math.max(1, evaluatedMobRows.length), c: headers.length - 1 },
+    });
+    ws['!autofilter'] = { ref: ws['!ref'] };
+    ws['!cols'] = [
+      { wch: 14 },
+      { wch: 9 },
+      { wch: 8 },
+      { wch: 13 },
+      { wch: 14 },
+      { wch: 13 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 13 },
+      { wch: 48 },
+      { wch: 13 },
+      { wch: 13 },
+      { wch: 13 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 20 },
+      { wch: 48 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Espelho MOB Completo');
+  }
+
+  XLSX.writeFile(wb, `Auditoria_MOB_Vale_${cycle.key}_${cycle.startIso}_a_${cycle.endIso}.xlsx`);
 }
