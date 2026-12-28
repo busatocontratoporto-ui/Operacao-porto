@@ -673,6 +673,7 @@ export default function GestaoEquipamentos() {
               {activeTab === 'cadastro' && (
                 <EquipamentosCadastroTab
                   equipamentos={payload.equipamentos}
+                  ccoRegistros={ccoRegistros}
                   canCreate={canWrite}
                   canEdit={canWrite}
                   canDelete={canDelete('gestao_equipamentos') || canWrite}

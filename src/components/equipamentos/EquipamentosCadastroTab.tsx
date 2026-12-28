@@ -13,6 +13,7 @@ import {
   Wrench,
   Eye,
   Link2,
+  ClipboardList,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -39,9 +40,12 @@ import {
   FAMILIAS_EQUIPAMENTO_CCO,
   mapFamiliaCCO,
 } from '@/lib/equipamentos-service';
+import type { RegistroOperacional } from '@/lib/busato-service';
+import { PassagemTurnoModal } from '@/components/equipamentos/PassagemTurnoModal';
 
 interface EquipamentosCadastroTabProps {
   equipamentos: EquipamentoPorto[];
+  ccoRegistros?: RegistroOperacional[];
   canCreate: boolean;
   canEdit: boolean;
   canDelete: boolean;
@@ -95,6 +99,7 @@ const createEmptyEquipamento = (nextId: number): EquipamentoPorto => ({
 
 export function EquipamentosCadastroTab({
   equipamentos,
+  ccoRegistros = [],
   canCreate,
   canEdit,
   canDelete,
@@ -117,6 +122,7 @@ export function EquipamentosCadastroTab({
   const [setorFilter, setSetorFilter] = useState('ALL');
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [passagemOpen, setPassagemOpen] = useState(false);
   const [isNew, setIsNew] = useState(true);
   const [form, setForm] = useState<EquipamentoPorto>(() => createEmptyEquipamento(1));
   const [detailItem, setDetailItem] = useState<EquipamentoPorto | null>(null);
@@ -379,6 +385,15 @@ export function EquipamentosCadastroTab({
                   Sincronizar c/ CCO
                 </Button>
               )}
+              <Button
+                size="sm"
+                className="h-9 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                onClick={() => setPassagemOpen(true)}
+                title="Gerar e compartilhar Passagem de Turno / Serviço via WhatsApp (texto ou imagem PNG)"
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                Passagem de Turno
+              </Button>
               <Button size="sm" variant="outline" className="h-9 text-xs gap-1.5" onClick={onExportExcel}>
                 <Download className="w-3.5 h-3.5" />
                 Excel Executivo
@@ -834,6 +849,13 @@ export function EquipamentosCadastroTab({
           </form>
         </DialogContent>
       </Dialog>
+
+      <PassagemTurnoModal
+        open={passagemOpen}
+        onOpenChange={setPassagemOpen}
+        equipamentos={equipamentos}
+        ccoRegistros={ccoRegistros}
+      />
     </div>
   );
 }
