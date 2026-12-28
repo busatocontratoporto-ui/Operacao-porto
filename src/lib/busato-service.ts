@@ -92,6 +92,22 @@ export interface RegistroOperacional {
     confirmadoPor?: string;
     linkTitulo?: string;
   };
+  trocaDiariaRegistrada?: boolean;
+}
+
+export interface FidelizacaoDemandaItem {
+  id: number;
+  linhaTag: string; // TAG contratual completa (ex: BUSATO_CAMINHÃO PIPA ASPERSÃO - MFE - TERCEIROS_01)
+  linhaNome: string; // Nome curto (ex: CAMINHÃO PIPA ASPERSÃO - MFE_01)
+  setor?: string;
+  periodoTurno: "AMBOS" | "DIA" | "NOITE";
+  letra: "TODAS" | "A" | "B" | "C" | "D";
+  operador: string;
+  placa: string;
+  placaReserva?: string;
+  priorizarNaImportacao?: boolean; // default true: preenche/substitui padrão do Excel na importação; trocas diárias continuam protegidas
+  observacao?: string;
+  status: "ATIVO" | "INATIVO";
 }
 
 export interface CadastrosData {
@@ -100,6 +116,7 @@ export interface CadastrosData {
   locais: any[];
   servicos: any[];
   justificativas: any[];
+  fidelizacao?: FidelizacaoDemandaItem[];
 }
 
 export interface MetaOptions {
@@ -595,12 +612,20 @@ async function ensureMemoryStore(): Promise<{
             locais: [],
             servicos: [],
             justificativas: [],
+            fidelizacao: [],
           };
         } else {
           const res = await fetch("/data/cadastros.json");
           memoryCadastros = res.ok
             ? await res.json()
-            : { operadores: [], equipamentos: [], locais: [], servicos: [], justificativas: [] };
+            : {
+                operadores: [],
+                equipamentos: [],
+                locais: [],
+                servicos: [],
+                justificativas: [],
+                fidelizacao: [],
+              };
         }
       }
     } catch {
@@ -610,7 +635,11 @@ async function ensureMemoryStore(): Promise<{
         locais: [],
         servicos: [],
         justificativas: [],
+        fidelizacao: [],
       };
+    }
+    if (memoryCadastros && !Array.isArray(memoryCadastros.fidelizacao)) {
+      memoryCadastros.fidelizacao = [];
     }
 
     // Sincroniza automaticamente os colaboradores ativos de public.funcionarios na lista de operadores do CCO
@@ -726,6 +755,7 @@ function saveOverrideCadastros(cad: CadastrosData) {
     locais: cad.locais || [],
     servicos: cad.servicos || [],
     justificativas: cad.justificativas || [],
+    fidelizacao: cad.fidelizacao || [],
   };
   try {
     localStorage.removeItem(LS_CCO_CLEARED_KEY);
@@ -2612,12 +2642,142 @@ export async function apiCreateRegistro(payload: any): Promise<RegistroOperacion
   return newRec;
 }
 
+function normalizeDemandKey(raw?: string | null): string {
+  return String(raw || "")
+    .replace(/^BUSATO_/i, "")
+    .replace(/\s*-\s*TERCEIROS/gi, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+}
+
+export function resolveFidelizacaoForProgramacao(
+  item: Pick<
+    ProgramacaoItem,
+    "tagProgramacao" | "tipoEquipamentoBruto" | "periodoTurno" | "horarioInicio" | "letra"
+  >,
+  fidelizacaoList?: FidelizacaoDemandaItem[]
+): FidelizacaoDemandaItem | null {
+  if (!Array.isArray(fidelizacaoList) || fidelizacaoList.length === 0) return null;
+
+  const cleanTag = normalizeDemandKey(item.tagProgramacao);
+  const cleanBruto = normalizeDemandKey(item.tipoEquipamentoBruto);
+  const rawTagUpper = String(item.tagProgramacao || "").trim().toUpperCase();
+  const rawBrutoUpper = String(item.tipoEquipamentoBruto || "").trim().toUpperCase();
+
+  const itemTurno: "DIA" | "NOITE" =
+    String(item.periodoTurno || "").toUpperCase() === "NOITE" ||
+    String(item.horarioInicio || "07:00").padStart(5, "0") >= "18:00"
+      ? "NOITE"
+      : "DIA";
+  const itemLetra = String(item.letra || "").trim().toUpperCase();
+
+  let bestRule: FidelizacaoDemandaItem | null = null;
+  let bestScore = -1;
+
+  for (const rule of fidelizacaoList) {
+    if (String(rule.status || "ATIVO").toUpperCase() === "INATIVO") continue;
+
+    const ruleTagUpper = String(rule.linhaTag || "").trim().toUpperCase();
+    const ruleClean = normalizeDemandKey(rule.linhaTag || rule.linhaNome);
+    const ruleNomeClean = normalizeDemandKey(rule.linhaNome);
+
+    const demandMatched =
+      (ruleTagUpper && (ruleTagUpper === rawTagUpper || ruleTagUpper === rawBrutoUpper)) ||
+      (ruleClean && (ruleClean === cleanTag || ruleClean === cleanBruto)) ||
+      (ruleNomeClean && (ruleNomeClean === cleanTag || ruleNomeClean === cleanBruto));
+
+    if (!demandMatched) continue;
+
+    const ruleTurno = String(rule.periodoTurno || "AMBOS").toUpperCase();
+    if (ruleTurno !== "AMBOS" && ruleTurno !== itemTurno) continue;
+
+    const ruleLetra = String(rule.letra || "TODAS").toUpperCase();
+    if (ruleLetra !== "TODAS" && itemLetra && ruleLetra !== itemLetra) continue;
+
+    let score = 1;
+    if (ruleTurno === itemTurno) score += 2;
+    if (ruleLetra === itemLetra && itemLetra) score += 4;
+    if (rule.operador && rule.operador.trim() && rule.operador.trim().toUpperCase() !== "A DEFINIR") {
+      score += 1;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestRule = rule;
+    }
+  }
+
+  return bestRule;
+}
+
+export async function apiSeedFidelizacao34Linhas(): Promise<{
+  criados: number;
+  total: number;
+}> {
+  const { cadastros } = await ensureMemoryStore();
+  const list: FidelizacaoDemandaItem[] = Array.isArray(cadastros.fidelizacao)
+    ? [...cadastros.fidelizacao]
+    : [];
+
+  const existingKeys = new Set(
+    list.map((f) => normalizeDemandKey(f.linhaTag || f.linhaNome))
+  );
+  let maxId = list.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
+  let criados = 0;
+
+  for (const spec of CONTRACTUAL_SERVICE_LINES) {
+    const key = normalizeDemandKey(spec.tagContrato);
+    if (existingKeys.has(key)) continue;
+    existingKeys.add(key);
+    list.push({
+      id: ++maxId,
+      linhaTag: spec.tagContrato,
+      linhaNome: spec.linhaNome,
+      setor: spec.setor,
+      periodoTurno: "AMBOS",
+      letra: "TODAS",
+      operador: "",
+      placa: spec.placaTitular,
+      placaReserva: spec.placaReserva || "",
+      priorizarNaImportacao: true,
+      observacao: "",
+      status: "ATIVO",
+    });
+    criados++;
+  }
+
+  cadastros.fidelizacao = list;
+  saveOverrideCadastros(cadastros);
+  return { criados, total: list.length };
+}
+
 export async function apiUpdateRegistro(id: number, payload: any): Promise<RegistroOperacional> {
+  const { registros } = await ensureMemoryStore();
+  const idx = registros.findIndex((r) => r.id === Number(id));
+  const current = idx !== -1 ? registros[idx] : null;
+
+  const changedSwap = Boolean(
+    current &&
+      ((payload.operador !== undefined &&
+        String(payload.operador || "").trim().toUpperCase() !==
+          String(current.operador || "").trim().toUpperCase()) ||
+        (payload.placaPrincipal !== undefined &&
+          String(payload.placaPrincipal || "").trim().toUpperCase() !==
+            String(current.placaPrincipal || "").trim().toUpperCase()) ||
+        (payload.placaReserva !== undefined &&
+          String(payload.placaReserva || "").trim().toUpperCase() !==
+            String(current.placaReserva || "").trim().toUpperCase()))
+  );
+  const patchedPayload = changedSwap
+    ? { ...payload, trocaDiariaRegistrada: true }
+    : payload;
+
   try {
     const res = await fetch(`/api/registros/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(patchedPayload),
     });
     if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
       const updated = await res.json();
@@ -2626,10 +2786,8 @@ export async function apiUpdateRegistro(id: number, payload: any): Promise<Regis
     }
   } catch {}
 
-  const { registros } = await ensureMemoryStore();
-  const idx = registros.findIndex((r) => r.id === Number(id));
   if (idx === -1) throw new Error("Registro não encontrado");
-  const merged = recalculateRecordMetrics({ ...registros[idx], ...payload, id: Number(id) });
+  const merged = recalculateRecordMetrics({ ...registros[idx], ...patchedPayload, id: Number(id) });
   registros[idx] = merged;
   saveOverrideRegistro(merged);
   return merged;
@@ -3660,11 +3818,16 @@ export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoIt
       (Array.isArray(r.desvios) && r.desvios.length > 0) ||
       Boolean(r.almoco && r.almoco.inicio) ||
       Boolean(r.confirmacaoCampo?.confirmado) ||
+      Boolean(r.trocaDiariaRegistrada) ||
       (r.atrasoMinutos || 0) > 0 ||
       r.statusApresentacao === "ATRASADO" ||
       r.statusApresentacao === "NAO_APRESENTOU" ||
       Boolean(r.houveTrocaEquipamento && r.placaReserva) ||
       Boolean(r.observacaoExtra && r.observacaoExtra.trim());
+
+    const fidelizacaoRules = Array.isArray(cadastros.fidelizacao)
+      ? cadastros.fidelizacao
+      : [];
 
     // Ordena candidatos existentes priorizando os que já têm corretivas / apontamentos ao vivo
     const existingCandidates = registros
@@ -3673,6 +3836,36 @@ export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoIt
     const matchedRegIds = new Set<number>();
 
     for (const payload of items) {
+      const fidRule = resolveFidelizacaoForProgramacao(
+        {
+          tagProgramacao: payload.tagProgramacao || "",
+          tipoEquipamentoBruto: payload.tipoEquipamentoBruto || "EQUIPAMENTO",
+          periodoTurno: payload.periodoTurno || "DIA",
+          horarioInicio: payload.horarioInicio || "07:00",
+          letra: payload.letra || "A",
+        },
+        fidelizacaoRules
+      );
+
+      const rawPlaca = String(payload.placa || "A DEFINIR").trim().toUpperCase();
+      const rawOperador = String(payload.operador || "A DEFINIR").trim().toUpperCase();
+      const rawReserva = payload.placaReserva ? String(payload.placaReserva).trim().toUpperCase() : null;
+
+      const rulePlaca = String(fidRule?.placa || "").trim().toUpperCase();
+      const ruleOperador = String(fidRule?.operador || "").trim().toUpperCase();
+      const ruleReserva = String(fidRule?.placaReserva || "").trim().toUpperCase() || null;
+      const shouldOverride = fidRule ? fidRule.priorizarNaImportacao !== false : false;
+
+      const resolvedPlaca =
+        rulePlaca && (rawPlaca === "A DEFINIR" || !rawPlaca || shouldOverride)
+          ? rulePlaca
+          : rawPlaca || "A DEFINIR";
+      const resolvedOperador =
+        ruleOperador && (rawOperador === "A DEFINIR" || !rawOperador || shouldOverride)
+          ? ruleOperador
+          : rawOperador || "A DEFINIR";
+      const resolvedReserva = rawReserva || (shouldOverride ? ruleReserva : null);
+
       const novo: ProgramacaoItem = {
         id: ++maxId,
         sheetName: payload.sheetName || `PROGRAMAÇÃO ${payload.data}`,
@@ -3684,9 +3877,9 @@ export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoIt
         setor: payload.setor || "MFE",
         tipoEquipamentoBruto: payload.tipoEquipamentoBruto || "EQUIPAMENTO",
         tipoEquipamento: payload.tipoEquipamento || "Outro",
-        placa: String(payload.placa || "A DEFINIR").toUpperCase(),
-        placaReserva: payload.placaReserva ? String(payload.placaReserva).toUpperCase() : null,
-        placaBruta: String(payload.placaBruta || payload.placa || ""),
+        placa: resolvedPlaca,
+        placaReserva: resolvedReserva,
+        placaBruta: String(payload.placaBruta || resolvedPlaca || ""),
         regime: payload.regime || "12 HORAS",
         regimeHoras: Number(payload.regimeHoras) || 12,
         horarioVale: payload.horarioVale || "07 X 17:30",
@@ -3702,7 +3895,7 @@ export async function apiBulkImportProgramacaoItems(items: Partial<ProgramacaoIt
         responsavelVale: payload.responsavelVale || "",
         telefoneVale: payload.telefoneVale || "",
         dono: payload.dono || "BUSATO",
-        operador: String(payload.operador || "A DEFINIR").toUpperCase(),
+        operador: resolvedOperador,
         os: payload.os || "",
         os1: payload.os1 || payload.os || "",
         os2: payload.os2 || "",
@@ -3960,6 +4153,7 @@ export async function apiLimparTodosDadosCCO(): Promise<void> {
     locais: [],
     servicos: [],
     justificativas: [],
+    fidelizacao: [],
   };
   try {
     localStorage.removeItem(LS_PROG_DIFF_KEY);
@@ -4002,7 +4196,10 @@ export async function apiSincronizarProgramacaoParaOperacao(
     throw new Error(`Nenhuma programação encontrada para a data ${dataIso}.`);
   }
 
-  const { registros } = await ensureMemoryStore();
+  const { registros, cadastros } = await ensureMemoryStore();
+  const fidelizacaoRules = Array.isArray(cadastros.fidelizacao)
+    ? cadastros.fidelizacao
+    : [];
   let maxId = registros.reduce((m, r) => Math.max(m, r.id || 0), 0);
 
   const existentesDia = registros.filter((r) => r.data === dataIso);
@@ -4017,6 +4214,19 @@ export async function apiSincronizarProgramacaoParaOperacao(
       .replace(/\s*-\s*TERCEIROS/i, "")
       .trim();
 
+    const fidRule = resolveFidelizacaoForProgramacao(p, fidelizacaoRules);
+    const rulePlaca = String(fidRule?.placa || "").trim().toUpperCase();
+    const ruleOperador = String(fidRule?.operador || "").trim().toUpperCase();
+    const effPlaca =
+      rulePlaca && (!p.placa || p.placa === "A DEFINIR" || fidRule?.priorizarNaImportacao !== false)
+        ? rulePlaca
+        : p.placa;
+    const effOperador =
+      ruleOperador &&
+      (!p.operador || p.operador === "A DEFINIR" || fidRule?.priorizarNaImportacao !== false)
+        ? ruleOperador
+        : p.operador;
+
     // Tenta achar registro existente do mesmo dia pela OS, TAG/Equipamento+Turno ou Placa+Turno (sem colidir duas linhas no mesmo registro)
     const foundIdx = registros.findIndex(
       (r) =>
@@ -4025,8 +4235,8 @@ export async function apiSincronizarProgramacaoParaOperacao(
         ((p.os && r.ordemServico === p.os) ||
           (r.equipamentoNome === cleanEquipName &&
             (r.horarioProgramadoApresentacao || "07:00") === p.horarioInicio) ||
-          (p.placa !== "A DEFINIR" &&
-            r.placaPrincipal === p.placa &&
+          (effPlaca !== "A DEFINIR" &&
+            r.placaPrincipal === effPlaca &&
             (r.horarioProgramadoApresentacao || "07:00") === p.horarioInicio))
     );
 
@@ -4034,7 +4244,7 @@ export async function apiSincronizarProgramacaoParaOperacao(
       const cur = registros[foundIdx];
       usedIds.add(cur.id);
       const preserveConfirmed = Boolean(
-        cur.confirmacaoCampo?.confirmado || cur.houveTrocaEquipamento
+        cur.confirmacaoCampo?.confirmado || cur.houveTrocaEquipamento || cur.trocaDiariaRegistrada
       );
       const merged = recalculateRecordMetrics({
         ...cur,
@@ -4057,11 +4267,11 @@ export async function apiSincronizarProgramacaoParaOperacao(
         operador:
           preserveConfirmed && cur.operador && cur.operador !== "A DEFINIR"
             ? cur.operador
-            : p.operador || cur.operador,
+            : effOperador || cur.operador,
         placaPrincipal:
           preserveConfirmed && cur.placaPrincipal && cur.placaPrincipal !== "A DEFINIR"
             ? cur.placaPrincipal
-            : p.placa || cur.placaPrincipal,
+            : effPlaca || cur.placaPrincipal,
         placaReserva: preserveConfirmed ? cur.placaReserva : cur.placaReserva ?? p.placaReserva,
         letra: p.letra,
         area: p.setor === "TPM" ? "TPM" : "MINÉRIO",
@@ -4092,8 +4302,8 @@ export async function apiSincronizarProgramacaoParaOperacao(
           ? `${p.local} - ${p.sublocal}`
           : p.local || "Operação Portuária Geral",
         atividade: p.descricaoAtividade || p.tagProgramacao || p.tipoEquipamentoBruto,
-        operador: p.operador,
-        placaPrincipal: p.placa,
+        operador: effOperador,
+        placaPrincipal: effPlaca,
         placaReserva: p.placaReserva,
         statusCodigo: modoStatus === "AGUARDANDO" ? "AGUARDANDO_APRESENTACAO" : "OPERANDO",
         statusApresentacao: modoStatus,

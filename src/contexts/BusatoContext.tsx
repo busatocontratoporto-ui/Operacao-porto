@@ -28,6 +28,7 @@ import {
   downloadBoletimAderenciaExcel,
   downloadPdfExecutivo,
   buildResumoExecutivoTexto,
+  CONTRACTUAL_SERVICE_LINES,
   type TipoRelatorioCsv,
   type MetaOptions,
   type RegistroOperacional,
@@ -194,6 +195,7 @@ export function BusatoProvider({ children }: { children: React.ReactNode }) {
     locais: [],
     servicos: [],
     justificativas: [],
+    fidelizacao: [],
   });
   const [loading, setLoading] = useState<boolean>(true);
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -935,11 +937,12 @@ function GlobalModals({
     );
   }
 
-  // 11. CADASTRO MODAL (OPERADORES, EQUIPAMENTOS, LOCAIS, SERVIÇOS, JUSTIFICATIVAS)
+  // 11. CADASTRO MODAL (OPERADORES, EQUIPAMENTOS, LOCAIS, SERVIÇOS, JUSTIFICATIVAS, FIDELIZAÇÃO)
   if (activeModal.type === "cadastro" && activeModal.cadastroInfo) {
     return (
       <CadastroModal
         info={activeModal.cadastroInfo}
+        cadastros={cadastros}
         closeModal={closeModal}
         loadCadastros={loadCadastros}
         setMetaOptions={setMetaOptions}
@@ -3137,6 +3140,7 @@ function LiberarCorretivaDiaModal({
 
 function CadastroModal({
   info,
+  cadastros,
   closeModal,
   loadCadastros,
   setMetaOptions,
@@ -3166,12 +3170,47 @@ function CadastroModal({
   const [motivo, setMotivo] = useState(item.motivo || "");
   const [requerAprovacao, setRequerAprovacao] = useState(Boolean(item.requerAprovacao));
 
+  // Campos de Fidelização por Demanda
+  const [linhaTag, setLinhaTag] = useState(item.linhaTag || "");
+  const [linhaNome, setLinhaNome] = useState(item.linhaNome || "");
+  const [periodoTurno, setPeriodoTurno] = useState(item.periodoTurno || "AMBOS");
+  const [letraFid, setLetraFid] = useState(item.letra || "TODAS");
+  const [operadorFid, setOperadorFid] = useState(item.operador || "");
+  const [placaFid, setPlacaFid] = useState(item.placa || "");
+  const [placaReservaFid, setPlacaReservaFid] = useState(item.placaReserva || "");
+  const [priorizarNaImportacao, setPriorizarNaImportacao] = useState(
+    item.priorizarNaImportacao !== undefined ? Boolean(item.priorizarNaImportacao) : true
+  );
+  const [observacaoFid, setObservacaoFid] = useState(item.observacao || "");
+
+  const operadoresAtivos = Array.from(
+    new Set(
+      (cadastros?.operadores || [])
+        .filter((o: any) => String(o.status || "ATIVO").toUpperCase() !== "INATIVO")
+        .map((o: any) => String(o.nome || "").trim().toUpperCase())
+        .filter(Boolean)
+    )
+  ).sort() as string[];
+
+  const placasDisponiveis = Array.from(
+    new Set(
+      [
+        ...(cadastros?.equipamentos || []).map((e: any) =>
+          String(e.placa || "").trim().toUpperCase()
+        ),
+        ...CONTRACTUAL_SERVICE_LINES.map((s) => s.placaTitular),
+        ...CONTRACTUAL_SERVICE_LINES.map((s) => s.placaReserva || ""),
+      ].filter(Boolean)
+    )
+  ).sort() as string[];
+
   const labels: Record<string, string> = {
     operadores: "Operador / Motorista",
     equipamentos: "Equipamento / Máquina",
     locais: "Frente de Serviço / Local",
     servicos: "Tipo de Manutenção / Serviço",
     justificativas: "Motivo de Atraso / Justificativa",
+    fidelizacao: "Fidelização por Demanda (Pessoa × Placa)",
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -3214,6 +3253,27 @@ function CadastroModal({
         motivo: motivo.trim(),
         categoria: categoria.trim(),
         requerAprovacao,
+        status: status || "ATIVO",
+      };
+    } else if (entidade === "fidelizacao") {
+      const selectedSpec = CONTRACTUAL_SERVICE_LINES.find(
+        (s) => s.tagContrato === linhaTag || s.linhaNome === linhaNome
+      );
+      payload = {
+        linhaTag: (linhaTag || selectedSpec?.tagContrato || linhaNome).trim(),
+        linhaNome: (
+          linhaNome ||
+          selectedSpec?.linhaNome ||
+          linhaTag.replace(/^BUSATO_/i, "").replace(/\s*-\s*TERCEIROS/gi, "")
+        ).trim(),
+        setor: selectedSpec?.setor || setor || "MFE",
+        periodoTurno,
+        letra: letraFid,
+        operador: operadorFid.trim().toUpperCase(),
+        placa: placaFid.trim().toUpperCase(),
+        placaReserva: placaReservaFid.trim().toUpperCase(),
+        priorizarNaImportacao,
+        observacao: observacaoFid.trim(),
         status: status || "ATIVO",
       };
     }
@@ -3499,6 +3559,176 @@ function CadastroModal({
                   >
                     <option value="false">Não (Lançamento Direto)</option>
                     <option value="true">Sim (Aprovação Obrigatória)</option>
+                  </select>
+                </div>
+              </>
+            )}
+
+            {entidade === "fidelizacao" && (
+              <>
+                <div className="full-width">
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>
+                    DEMANDA / LINHA CONTRATUAL (QQP) *
+                  </label>
+                  <select
+                    className="form-control"
+                    value={linhaTag}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setLinhaTag(val);
+                      const spec = CONTRACTUAL_SERVICE_LINES.find((s) => s.tagContrato === val);
+                      if (spec) {
+                        setLinhaNome(spec.linhaNome);
+                        setSetor(spec.setor);
+                        if (!placaFid) setPlacaFid(spec.placaTitular);
+                        if (!placaReservaFid && spec.placaReserva) {
+                          setPlacaReservaFid(spec.placaReserva);
+                        }
+                      }
+                    }}
+                    required
+                  >
+                    <option value="">Selecione a linha / demanda contratual...</option>
+                    {CONTRACTUAL_SERVICE_LINES.map((spec) => (
+                      <option key={spec.tagContrato} value={spec.tagContrato}>
+                        {spec.linhaNome} ({spec.setor} • {spec.regimeHoras}h • Titular: {spec.placaTitular})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>TURNO (PERÍODO)</label>
+                  <select
+                    className="form-control"
+                    value={periodoTurno}
+                    onChange={(e) => setPeriodoTurno(e.target.value)}
+                  >
+                    <option value="AMBOS">Dia e Noite (Ambos)</option>
+                    <option value="DIA">Somente Dia (07:00)</option>
+                    <option value="NOITE">Somente Noite (19:00)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>LETRA DO TURNO</label>
+                  <select
+                    className="form-control"
+                    value={letraFid}
+                    onChange={(e) => setLetraFid(e.target.value)}
+                  >
+                    <option value="TODAS">Todas as Letras</option>
+                    <option value="A">Letra A</option>
+                    <option value="B">Letra B</option>
+                    <option value="C">Letra C</option>
+                    <option value="D">Letra D</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>
+                    PLACA FIDELIZADA *
+                  </label>
+                  <input
+                    type="text"
+                    list="fid-placas-list"
+                    className="form-control"
+                    style={{ textTransform: "uppercase" }}
+                    value={placaFid}
+                    onChange={(e) => setPlacaFid(e.target.value)}
+                    placeholder="Ex: TOM6D10 ou MC708"
+                    required
+                  />
+                  <datalist id="fid-placas-list">
+                    {placasDisponiveis.map((p) => (
+                      <option key={p} value={p} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>
+                    PLACA RESERVA PADRÃO (OPCIONAL)
+                  </label>
+                  <input
+                    type="text"
+                    list="fid-placas-list"
+                    className="form-control"
+                    style={{ textTransform: "uppercase" }}
+                    value={placaReservaFid}
+                    onChange={(e) => setPlacaReservaFid(e.target.value)}
+                    placeholder="Ex: QRJ4H20"
+                  />
+                </div>
+
+                <div className="full-width">
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>
+                    COLABORADOR / MOTORISTA FIDELIZADO *
+                  </label>
+                  <input
+                    type="text"
+                    list="fid-operadores-list"
+                    className="form-control"
+                    style={{ textTransform: "uppercase" }}
+                    value={operadorFid}
+                    onChange={(e) => setOperadorFid(e.target.value)}
+                    placeholder="Digite ou selecione o colaborador..."
+                    required
+                  />
+                  <datalist id="fid-operadores-list">
+                    {operadoresAtivos.map((op) => (
+                      <option key={op} value={op} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div className="full-width">
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>OBSERVAÇÃO (OPCIONAL)</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={observacaoFid}
+                    onChange={(e) => setObservacaoFid(e.target.value)}
+                    placeholder="Ex: Fixo Letra B / Cobre folga com reserva..."
+                  />
+                </div>
+
+                <div className="full-width">
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      padding: "8px 10px",
+                      borderRadius: 8,
+                      background: "var(--bg-subtle, rgba(16,185,129,0.08))",
+                      border: "1px solid rgba(16,185,129,0.25)",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={priorizarNaImportacao}
+                      onChange={(e) => setPriorizarNaImportacao(e.target.checked)}
+                    />
+                    <span>
+                      Aplicar esta fidelização automaticamente ao importar a planilha na{" "}
+                      <strong>Programação</strong> (trocas diárias continuam 100% liberadas!)
+                    </span>
+                  </label>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>STATUS</label>
+                  <select
+                    className="form-control"
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value)}
+                  >
+                    <option value="ATIVO">🟢 Ativo</option>
+                    <option value="INATIVO">🔴 Inativo</option>
                   </select>
                 </div>
               </>

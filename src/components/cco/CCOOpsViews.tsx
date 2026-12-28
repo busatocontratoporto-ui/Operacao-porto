@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBusato, formatBrDate, formatNumber } from "@/contexts/BusatoContext";
 import {
+  apiSeedFidelizacao34Linhas,
   inspectLinhaEquipamentoAtendimento,
   type RegistroOperacional,
   type CadastrosData,
@@ -3349,15 +3350,32 @@ export function CadastrosCCOView() {
     openCadastroModal,
     toggleStatusCadastro,
     deleteCadastroItem,
+    showToast,
   } = useBusato();
 
   const [subTab, setSubTab] = useState<keyof CadastrosData>("operadores");
   const [busca, setBusca] = useState("");
   const [filtroStatus, setFiltroStatus] = useState("ATIVO");
+  const [seedingFid, setSeedingFid] = useState(false);
 
   useEffect(() => {
     loadCadastros();
   }, [loadCadastros]);
+
+  const handleSeed34Linhas = async () => {
+    setSeedingFid(true);
+    try {
+      const res = await apiSeedFidelizacao34Linhas();
+      await loadCadastros();
+      showToast(
+        res.criados > 0
+          ? `✅ ${res.criados} linha(s) contratual(is) adicionada(s) com placa titular! Edite para informar cada colaborador.`
+          : "ℹ️ Todas as 34 linhas contratuais já estão cadastradas na Fidelização."
+      );
+    } finally {
+      setSeedingFid(false);
+    }
+  };
 
   const listaBruta = cadastros[subTab] || [];
   const termo = busca.trim().toUpperCase();
@@ -3382,11 +3400,21 @@ export function CadastrosCCOView() {
             sincronizados automaticamente em todo o sistema.
           </div>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           {subTab === "equipamentos" && (
             <a href="/equipamentos/cadastro" className="btn btn-outline" style={{ textDecoration: "none" }}>
               🚜 Abrir Gestão Equipamentos (Frota Porto)
             </a>
+          )}
+          {subTab === "fidelizacao" && (
+            <button
+              className="btn btn-outline"
+              disabled={seedingFid}
+              onClick={handleSeed34Linhas}
+              title="Adiciona automaticamente as 34 linhas contratuais com suas placas titulares para você só escolher o colaborador"
+            >
+              {seedingFid ? "⏳ Gerando..." : "⚡ Gerar Base (34 Linhas)"}
+            </button>
           )}
           <button className="btn btn-emerald" onClick={() => openCadastroModal(subTab, null)}>
             + Novo Cadastro
@@ -3446,7 +3474,39 @@ export function CadastrosCCOView() {
           ⚠️ Motivos & Justificativas{" "}
           <span className="badge badge-info">{(cadastros.justificativas || []).length}</span>
         </button>
+        <button
+          className={`cadastros-pill ${subTab === "fidelizacao" ? "active" : ""}`}
+          onClick={() => {
+            setSubTab("fidelizacao");
+            setBusca("");
+          }}
+        >
+          🔗 Fidelização por Demanda{" "}
+          <span className="badge badge-success">{(cadastros.fidelizacao || []).length}</span>
+        </button>
       </div>
+
+      {subTab === "fidelizacao" && (
+        <div
+          style={{
+            margin: "0 0 12px 0",
+            padding: "10px 14px",
+            borderRadius: 8,
+            background: "rgba(16, 185, 129, 0.08)",
+            border: "1px solid rgba(16, 185, 129, 0.25)",
+            fontSize: 12,
+            color: "var(--text-primary)",
+            lineHeight: 1.5,
+          }}
+        >
+          🔗 <strong>Vínculo automático na importação da Programação:</strong> ao importar a planilha
+          semanal na aba <strong>Programação</strong>, o sistema relaciona automaticamente o{" "}
+          <strong>Colaborador</strong> e a <strong>Placa</strong> fidelizados para cada demanda
+          (por turno e letra). <strong>As trocas diárias continuam 100% liberadas</strong> na{" "}
+          <strong>Operação ao Vivo</strong> e no <strong>Link de Confirmação</strong> — qualquer
+          alteração diária é preservada mesmo se a planilha for reimportada.
+        </div>
+      )}
 
       {/* Barra de busca e filtros do cadastro */}
       <div className="cadastros-toolbar">
@@ -3879,6 +3939,138 @@ export function CadastrosCCOView() {
                           <button
                             className="btn btn-rose btn-xs"
                             onClick={() => deleteCadastroItem("justificativas", j.id, j.motivo)}
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </>
+          )}
+
+          {subTab === "fidelizacao" && (
+            <>
+              <thead>
+                <tr>
+                  <th style={{ width: 55 }}>ID</th>
+                  <th>DEMANDA / LINHA CONTRATUAL</th>
+                  <th style={{ textAlign: "center" }}>TURNO / LETRA</th>
+                  <th>COLABORADOR FIDELIZADO</th>
+                  <th>PLACA / RESERVA</th>
+                  <th style={{ textAlign: "center" }}>NA IMPORTAÇÃO</th>
+                  <th style={{ textAlign: "center" }}>STATUS</th>
+                  <th style={{ textAlign: "center", width: 130 }}>AÇÕES</th>
+                </tr>
+              </thead>
+              <tbody>
+                {listaFiltrada.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={8}
+                      style={{ textAlign: "center", padding: 28, color: "var(--text-muted)" }}
+                    >
+                      Nenhuma fidelização cadastrada ainda. Clique em{" "}
+                      <strong>⚡ Gerar Base (34 Linhas)</strong> ou{" "}
+                      <strong>+ Novo Cadastro</strong> para vincular cada demanda à pessoa e placa.
+                    </td>
+                  </tr>
+                ) : (
+                  listaFiltrada.map((f: any) => (
+                    <tr key={f.id}>
+                      <td
+                        style={{
+                          color: "var(--text-muted)",
+                          fontFamily: "'Consolas',monospace",
+                        }}
+                      >
+                        #{f.id}
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 700, color: "var(--text-primary)" }}>
+                          {f.linhaNome || f.linhaTag}
+                        </div>
+                        <div style={{ fontSize: 10, color: "var(--text-muted)" }}>
+                          {f.setor || "MFE"}
+                          {f.observacao ? ` • ${f.observacao}` : ""}
+                        </div>
+                      </td>
+                      <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
+                        <span className="badge badge-info" style={{ marginRight: 4 }}>
+                          {f.periodoTurno === "DIA"
+                            ? "☀️ Dia"
+                            : f.periodoTurno === "NOITE"
+                            ? "🌙 Noite"
+                            : "Dia/Noite"}
+                        </span>
+                        <span className="badge badge-warning">
+                          {f.letra === "TODAS" || !f.letra ? "Todas" : `Letra ${f.letra}`}
+                        </span>
+                      </td>
+                      <td>
+                        {f.operador ? (
+                          <span style={{ fontWeight: 700, color: "var(--text-primary)" }}>
+                            👷 {f.operador}
+                          </span>
+                        ) : (
+                          <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>
+                            (Clique em Editar p/ definir)
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <span className="badge-plate">{f.placa || "A DEFINIR"}</span>
+                        {f.placaReserva && (
+                          <span
+                            style={{
+                              marginLeft: 6,
+                              fontSize: 10,
+                              color: "var(--text-secondary)",
+                              fontFamily: "'Consolas',monospace",
+                            }}
+                          >
+                            Res.: {f.placaReserva}
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ textAlign: "center" }}>
+                        <span
+                          className={`badge ${
+                            f.priorizarNaImportacao !== false ? "badge-success" : "badge-info"
+                          }`}
+                        >
+                          {f.priorizarNaImportacao !== false
+                            ? "Auto + Troca Livre"
+                            : "Só se A Definir"}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: "center" }}>
+                        <span
+                          className={`badge ${
+                            f.status === "INATIVO" ? "badge-danger" : "badge-success"
+                          }`}
+                          style={{ cursor: "pointer" }}
+                          onClick={() => toggleStatusCadastro("fidelizacao", f.id)}
+                          title="Clique para alternar ativo/inativo"
+                        >
+                          {f.status === "INATIVO" ? "🔴 Inativo" : "🟢 Ativo"}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
+                        <div style={{ display: "inline-flex", gap: 4 }}>
+                          <button
+                            className="btn btn-outline btn-xs"
+                            onClick={() => openCadastroModal("fidelizacao", f.id)}
+                          >
+                            ✏️ Editar
+                          </button>
+                          <button
+                            className="btn btn-rose btn-xs"
+                            onClick={() =>
+                              deleteCadastroItem("fidelizacao", f.id, f.linhaNome || f.placa)
+                            }
                           >
                             🗑️
                           </button>
