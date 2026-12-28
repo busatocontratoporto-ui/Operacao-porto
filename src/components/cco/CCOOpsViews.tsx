@@ -175,11 +175,11 @@ export function CCOOperationalHeader({
             </select>
           </div>
           <div className="filter-group">
-            <label>Busca Rápida (Placa, Operador, Local)</label>
+            <label>Busca Rápida (O.S., Placa, Operador, Local)</label>
             <input
               type="text"
               className="form-control"
-              placeholder="Ex: MC436, Pneu, Oficina..."
+              placeholder="Ex: 2026S36950, MC436, Pneu..."
               value={filters.busca}
               onChange={(e) =>
                 setFilters((prev) => ({ ...prev, busca: e.target.value }))
@@ -1862,13 +1862,16 @@ export function OperacaoDiariaView() {
 
   const termo = buscaMesa.trim().toUpperCase();
   if (termo) {
-    lista = lista.filter((r) =>
-      `${r.placaPrincipal} ${r.placaReserva || ""} ${r.equipamentoNome} ${r.operador} ${
+    lista = lista.filter((r) => {
+      const vinc = vinculosById.get(r.id);
+      return `${r.ordemServico || ""} ${r.placaPrincipal} ${r.placaReserva || ""} ${
+        vinc?.placaTitularContrato || ""
+      } ${vinc?.linhaNome || ""} ${vinc?.tagContrato || ""} ${r.equipamentoNome} ${r.operador} ${
         r.frenteServico
-      } ${r.motivoAtrasoApresentacao || ""}`
+      } ${r.responsavel || ""} ${r.atividade || ""} ${r.motivoAtrasoApresentacao || ""}`
         .toUpperCase()
-        .includes(termo)
-    );
+        .includes(termo);
+    });
   }
 
   return (
@@ -2087,8 +2090,8 @@ export function OperacaoDiariaView() {
           <input
             type="text"
             className="form-control"
-            style={{ maxWidth: 250, padding: "5px 10px", fontSize: 12, marginLeft: "auto" }}
-            placeholder="🔍 Buscar placa, operador ou frente..."
+            style={{ maxWidth: 280, padding: "5px 10px", fontSize: 12, marginLeft: "auto" }}
+            placeholder="🔍 Buscar O.S., placa, operador ou frente..."
             value={buscaMesa}
             onChange={(e) => setBuscaMesa(e.target.value)}
           />
