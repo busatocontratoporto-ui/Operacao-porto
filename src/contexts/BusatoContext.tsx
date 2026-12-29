@@ -3234,7 +3234,12 @@ function CadastroModal({
 
   const [nome, setNome] = useState(item.nome || "");
   const [funcao, setFuncao] = useState(item.funcao || "Operador / Motorista");
-  const [turnoHabitual, setTurnoHabitual] = useState(item.turnoHabitual || "B");
+  const [turnoHabitual, setTurnoHabitual] = useState(() => {
+    const cur = String(item.turnoHabitual || "Letra A — Dia").trim();
+    if (cur === "A") return "Letra A — Dia";
+    if (cur === "B") return "Letra B — Dia";
+    return cur;
+  });
   const [matricula, setMatricula] = useState(item.matricula || "");
   const [status, setStatus] = useState(item.status || "ATIVO");
 
@@ -3253,11 +3258,18 @@ function CadastroModal({
   const [motivo, setMotivo] = useState(item.motivo || "");
   const [requerAprovacao, setRequerAprovacao] = useState(Boolean(item.requerAprovacao));
 
-  // Campos de Fidelização por Demanda
+  // Campos de Fidelização por Demanda (somente os 4 turnos: A Dia, B Dia, A Noite, B Noite)
   const [linhaTag, setLinhaTag] = useState(item.linhaTag || "");
   const [linhaNome, setLinhaNome] = useState(item.linhaNome || "");
-  const [periodoTurno, setPeriodoTurno] = useState(item.periodoTurno || "AMBOS");
-  const [letraFid, setLetraFid] = useState(item.letra || "TODAS");
+  const initialTurnoKey = (() => {
+    const p = String(item.periodoTurno || "DIA").toUpperCase();
+    const l = String(item.letra || "A").toUpperCase();
+    if (p === "NOITE" && l === "B") return "NOITE|B";
+    if (p === "NOITE") return "NOITE|A";
+    if (l === "B") return "DIA|B";
+    return "DIA|A";
+  })();
+  const [turnoLetraFid, setTurnoLetraFid] = useState<string>(initialTurnoKey);
   const [operadorFid, setOperadorFid] = useState(item.operador || "");
   const [placaFid, setPlacaFid] = useState(item.placa || "");
   const [placaReservaFid, setPlacaReservaFid] = useState(item.placaReserva || "");
@@ -3342,6 +3354,7 @@ function CadastroModal({
       const selectedSpec = CONTRACTUAL_SERVICE_LINES.find(
         (s) => s.tagContrato === linhaTag || s.linhaNome === linhaNome
       );
+      const [pTurno, lTurno] = turnoLetraFid.split("|");
       payload = {
         linhaTag: (linhaTag || selectedSpec?.tagContrato || linhaNome).trim(),
         linhaNome: (
@@ -3350,8 +3363,8 @@ function CadastroModal({
           linhaTag.replace(/^BUSATO_/i, "").replace(/\s*-\s*TERCEIROS/gi, "")
         ).trim(),
         setor: selectedSpec?.setor || setor || "MFE",
-        periodoTurno,
-        letra: letraFid,
+        periodoTurno: pTurno === "NOITE" ? "NOITE" : "DIA",
+        letra: lTurno === "B" ? "B" : "A",
         operador: operadorFid.trim().toUpperCase(),
         placa: placaFid.trim().toUpperCase(),
         placaReserva: placaReservaFid.trim().toUpperCase(),
@@ -3409,16 +3422,16 @@ function CadastroModal({
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: 11, fontWeight: 700 }}>TURNO HABITUAL (LETRA)</label>
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>LETRA / TURNO *</label>
                   <select
                     className="form-control"
                     value={turnoHabitual}
                     onChange={(e) => setTurnoHabitual(e.target.value)}
                   >
-                    <option value="A">Turno A</option>
-                    <option value="B">Turno B</option>
-                    <option value="C">Turno C</option>
-                    <option value="D">Turno D</option>
+                    <option value="Letra A — Dia">☀️ Letra A — Dia</option>
+                    <option value="Letra B — Dia">☀️ Letra B — Dia</option>
+                    <option value="Letra A — Noite">🌙 Letra A — Noite</option>
+                    <option value="Letra B — Noite">🌙 Letra B — Noite</option>
                   </select>
                 </div>
                 <div>
@@ -3680,31 +3693,20 @@ function CadastroModal({
                   </select>
                 </div>
 
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 700 }}>TURNO (PERÍODO)</label>
+                <div className="full-width">
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>
+                    LETRA DE TURNO *
+                  </label>
                   <select
                     className="form-control"
-                    value={periodoTurno}
-                    onChange={(e) => setPeriodoTurno(e.target.value)}
+                    value={turnoLetraFid}
+                    onChange={(e) => setTurnoLetraFid(e.target.value)}
+                    required
                   >
-                    <option value="AMBOS">Dia e Noite (Ambos)</option>
-                    <option value="DIA">Somente Dia (07:00)</option>
-                    <option value="NOITE">Somente Noite (19:00)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ fontSize: 11, fontWeight: 700 }}>LETRA DO TURNO</label>
-                  <select
-                    className="form-control"
-                    value={letraFid}
-                    onChange={(e) => setLetraFid(e.target.value)}
-                  >
-                    <option value="TODAS">Todas as Letras</option>
-                    <option value="A">Letra A</option>
-                    <option value="B">Letra B</option>
-                    <option value="C">Letra C</option>
-                    <option value="D">Letra D</option>
+                    <option value="DIA|A">☀️ Letra A — Dia (07:00)</option>
+                    <option value="DIA|B">☀️ Letra B — Dia (07:00)</option>
+                    <option value="NOITE|A">🌙 Letra A — Noite (19:00)</option>
+                    <option value="NOITE|B">🌙 Letra B — Noite (19:00)</option>
                   </select>
                 </div>
 

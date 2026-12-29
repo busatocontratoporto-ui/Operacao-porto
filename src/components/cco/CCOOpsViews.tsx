@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useBusato, formatBrDate, formatNumber } from "@/contexts/BusatoContext";
 import {
+  apiSaveCadastroItem,
   apiSeedFidelizacao34Linhas,
   inspectLinhaEquipamentoAtendimento,
   type RegistroOperacional,
@@ -3375,11 +3376,28 @@ export function CadastrosCCOView() {
   const [subTab, setSubTab] = useState<keyof CadastrosData>("operadores");
   const [busca, setBusca] = useState("");
   const [filtroStatus, setFiltroStatus] = useState("ATIVO");
+  const [filtroTurnoFid, setFiltroTurnoFid] = useState<
+    "TODOS" | "DIA_A" | "DIA_B" | "NOITE_A" | "NOITE_B"
+  >("TODOS");
+  const [inlineFidOps, setInlineFidOps] = useState<Record<number, string>>({});
   const [seedingFid, setSeedingFid] = useState(false);
 
   useEffect(() => {
     loadCadastros();
   }, [loadCadastros]);
+
+  const operadoresAtivosOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (cadastros.operadores || [])
+            .filter((o: any) => String(o.status || "ATIVO").toUpperCase() !== "INATIVO")
+            .map((o: any) => String(o.nome || "").trim().toUpperCase())
+            .filter(Boolean)
+        )
+      ).sort() as string[],
+    [cadastros.operadores]
+  );
 
   const handleSeed34Linhas = async () => {
     setSeedingFid(true);
@@ -3388,24 +3406,58 @@ export function CadastrosCCOView() {
       await loadCadastros();
       showToast(
         res.criados > 0
-          ? `✅ ${res.criados} linha(s) contratual(is) adicionada(s) com placa titular! Edite para informar cada colaborador.`
-          : "ℹ️ Todas as 34 linhas contratuais já estão cadastradas na Fidelização."
+          ? `✅ ${res.criados} escala(s) criada(s) por letra de turno (Letra A/B Dia e Noite)!${
+              res.removidosGenericos > 0
+                ? ` (${res.removidosGenericos} linha(s) genérica(s) vazia(s) substituída(s).)`
+                : ""
+            }`
+          : "ℹ️ Todas as linhas já estão geradas por Letra A/B Dia e Noite."
       );
     } finally {
       setSeedingFid(false);
     }
   };
 
+  const handleSaveInlineOperadorFid = async (item: any, rawName: string) => {
+    const clean = rawName.trim().toUpperCase();
+    const current = String(item.operador || "").trim().toUpperCase();
+    if (clean === current) return;
+    await apiSaveCadastroItem("fidelizacao", { operador: clean }, item.id);
+    await loadCadastros();
+    showToast(`✅ ${item.linhaNome} (${item.periodoTurno === "NOITE" ? "Noite" : "Dia"} • Letra ${item.letra}) vinculado a ${clean || "A definir"}!`);
+  };
+
   const listaBruta = cadastros[subTab] || [];
   const termo = busca.trim().toUpperCase();
-  const listaFiltrada = listaBruta.filter((item: any) => {
-    if (filtroStatus !== "TODOS") {
-      const st = String(item.status || "ATIVO").toUpperCase();
-      if (st !== filtroStatus) return false;
-    }
-    if (!termo) return true;
-    return Object.values(item).join(" ").toUpperCase().includes(termo);
-  });
+  const listaFiltrada = listaBruta
+    .filter((item: any) => {
+      if (filtroStatus !== "TODOS") {
+        const st = String(item.status || "ATIVO").toUpperCase();
+        if (st !== filtroStatus) return false;
+      }
+      if (subTab === "fidelizacao" && filtroTurnoFid !== "TODOS") {
+        const [fPer, fLet] = filtroTurnoFid.split("_");
+        const iPer = String(item.periodoTurno || "DIA").toUpperCase();
+        const iLet = String(item.letra || "A").toUpperCase();
+        if (iPer !== fPer || iLet !== fLet) return false;
+      }
+      if (!termo) return true;
+      return Object.values(item).join(" ").toUpperCase().includes(termo);
+    })
+    .sort((a: any, b: any) => {
+      if (subTab !== "fidelizacao") return 0;
+      const orderTurn = (x: any) => {
+        const p = String(x.periodoTurno || "DIA").toUpperCase();
+        const l = String(x.letra || "A").toUpperCase();
+        if (p === "DIA" && l === "A") return 1;
+        if (p === "DIA" && l === "B") return 2;
+        if (p === "NOITE" && l === "A") return 3;
+        if (p === "NOITE" && l === "B") return 4;
+        return 5;
+      };
+      const byName = String(a.linhaNome || "").localeCompare(String(b.linhaNome || ""));
+      return byName !== 0 ? byName : orderTurn(a) - orderTurn(b);
+    });
 
   return (
     <div className="panel-card">
@@ -3430,9 +3482,9 @@ export function CadastrosCCOView() {
               className="btn btn-outline"
               disabled={seedingFid}
               onClick={handleSeed34Linhas}
-              title="Adiciona automaticamente as 34 linhas contratuais com suas placas titulares para você só escolher o colaborador"
+              title="Gera automaticamente Letra A Dia e Letra B Dia para linhas 12h, e também Letra A Noite e Letra B Noite para linhas 24h"
             >
-              {seedingFid ? "⏳ Gerando..." : "⚡ Gerar Base (34 Linhas)"}
+              {seedingFid ? "⏳ Gerando..." : "⚡ Gerar por Letra/Turno"}
             </button>
           )}
           <button className="btn btn-emerald" onClick={() => openCadastroModal(subTab, null)}>
@@ -3506,24 +3558,54 @@ export function CadastrosCCOView() {
       </div>
 
       {subTab === "fidelizacao" && (
-        <div
-          style={{
-            margin: "0 0 12px 0",
-            padding: "10px 14px",
-            borderRadius: 8,
-            background: "rgba(16, 185, 129, 0.08)",
-            border: "1px solid rgba(16, 185, 129, 0.25)",
-            fontSize: 12,
-            color: "var(--text-primary)",
-            lineHeight: 1.5,
-          }}
-        >
-          🔗 <strong>Vínculo automático na importação da Programação:</strong> ao importar a planilha
-          semanal na aba <strong>Programação</strong>, o sistema relaciona automaticamente o{" "}
-          <strong>Colaborador</strong> e a <strong>Placa</strong> fidelizados para cada demanda
-          (por turno e letra). <strong>As trocas diárias continuam 100% liberadas</strong> na{" "}
-          <strong>Operação ao Vivo</strong> e no <strong>Link de Confirmação</strong> — qualquer
-          alteração diária é preservada mesmo se a planilha for reimportada.
+        <div style={{ margin: "0 0 12px 0", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div
+            style={{
+              padding: "10px 14px",
+              borderRadius: 8,
+              background: "rgba(16, 185, 129, 0.08)",
+              border: "1px solid rgba(16, 185, 129, 0.25)",
+              fontSize: 12,
+              color: "var(--text-primary)",
+              lineHeight: 1.5,
+            }}
+          >
+            🔗 <strong>Fidelização por Letra de Turno (A/B Dia e A/B Noite):</strong> ao importar a
+            planilha na aba <strong>Programação</strong>, o sistema relaciona automaticamente o{" "}
+            <strong>Colaborador</strong> e a <strong>Placa</strong> da respectiva letra/turno.{" "}
+            <strong>As trocas diárias continuam 100% liberadas</strong> na{" "}
+            <strong>Operação ao Vivo</strong> e no <strong>Link de Confirmação</strong>.
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: "var(--text-secondary)" }}>
+              FILTRAR TURNO:
+            </span>
+            {(
+              [
+                ["TODOS", "Todos os Turnos"],
+                ["DIA_A", "☀️ Letra A — Dia"],
+                ["DIA_B", "☀️ Letra B — Dia"],
+                ["NOITE_A", "🌙 Letra A — Noite"],
+                ["NOITE_B", "🌙 Letra B — Noite"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`btn btn-xs ${
+                  filtroTurnoFid === key ? "btn-primary" : "btn-outline"
+                }`}
+                onClick={() => setFiltroTurnoFid(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <datalist id="inline-fid-operadores-list">
+            {operadoresAtivosOptions.map((op) => (
+              <option key={op} value={op} />
+            ))}
+          </datalist>
         </div>
       )}
 
@@ -4017,27 +4099,60 @@ export function CadastrosCCOView() {
                         </div>
                       </td>
                       <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
-                        <span className="badge badge-info" style={{ marginRight: 4 }}>
-                          {f.periodoTurno === "DIA"
-                            ? "☀️ Dia"
-                            : f.periodoTurno === "NOITE"
-                            ? "🌙 Noite"
-                            : "Dia/Noite"}
-                        </span>
-                        <span className="badge badge-warning">
-                          {f.letra === "TODAS" || !f.letra ? "Todas" : `Letra ${f.letra}`}
-                        </span>
-                      </td>
-                      <td>
-                        {f.operador ? (
-                          <span style={{ fontWeight: 700, color: "var(--text-primary)" }}>
-                            👷 {f.operador}
+                        {f.periodoTurno === "NOITE" ? (
+                          <span className="badge badge-info">
+                            🌙 Letra {f.letra === "B" ? "B" : "A"} — Noite
+                          </span>
+                        ) : f.periodoTurno === "DIA" ? (
+                          <span className="badge badge-warning">
+                            ☀️ Letra {f.letra === "B" ? "B" : "A"} — Dia
                           </span>
                         ) : (
-                          <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>
-                            (Clique em Editar p/ definir)
+                          <span className="badge badge-warning">
+                            {f.letra === "TODAS" || !f.letra
+                              ? "Dia/Noite • Todas"
+                              : `Letra ${f.letra}`}
                           </span>
                         )}
+                      </td>
+                      <td style={{ minWidth: 230 }}>
+                        <input
+                          type="text"
+                          list="inline-fid-operadores-list"
+                          className="form-control"
+                          style={{
+                            padding: "4px 8px",
+                            fontSize: 12,
+                            fontWeight: 600,
+                            textTransform: "uppercase",
+                          }}
+                          value={
+                            inlineFidOps[f.id] !== undefined
+                              ? inlineFidOps[f.id]
+                              : f.operador || ""
+                          }
+                          onChange={(e) =>
+                            setInlineFidOps((prev) => ({
+                              ...prev,
+                              [f.id]: e.target.value,
+                            }))
+                          }
+                          onBlur={(e) => {
+                            const val = e.target.value;
+                            setInlineFidOps((prev) => {
+                              const next = { ...prev };
+                              delete next[f.id];
+                              return next;
+                            });
+                            handleSaveInlineOperadorFid(f, val);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              (e.target as HTMLInputElement).blur();
+                            }
+                          }}
+                          placeholder="Selecione ou digite o colaborador..."
+                        />
                       </td>
                       <td style={{ whiteSpace: "nowrap" }}>
                         <span className="badge-plate">{f.placa || "A DEFINIR"}</span>

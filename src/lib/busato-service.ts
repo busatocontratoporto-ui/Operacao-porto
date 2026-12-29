@@ -95,13 +95,20 @@ export interface RegistroOperacional {
   trocaDiariaRegistrada?: boolean;
 }
 
+export const TURNOS_LETRA_PORTO = [
+  { key: "DIA_A", periodoTurno: "DIA" as const, letra: "A" as const, label: "Letra A — Dia" },
+  { key: "DIA_B", periodoTurno: "DIA" as const, letra: "B" as const, label: "Letra B — Dia" },
+  { key: "NOITE_A", periodoTurno: "NOITE" as const, letra: "A" as const, label: "Letra A — Noite" },
+  { key: "NOITE_B", periodoTurno: "NOITE" as const, letra: "B" as const, label: "Letra B — Noite" },
+] as const;
+
 export interface FidelizacaoDemandaItem {
   id: number;
   linhaTag: string; // TAG contratual completa (ex: BUSATO_CAMINHÃO PIPA ASPERSÃO - MFE - TERCEIROS_01)
   linhaNome: string; // Nome curto (ex: CAMINHÃO PIPA ASPERSÃO - MFE_01)
   setor?: string;
   periodoTurno: "AMBOS" | "DIA" | "NOITE";
-  letra: "TODAS" | "A" | "B" | "C" | "D";
+  letra: "TODAS" | "A" | "B";
   operador: string;
   placa: string;
   placaReserva?: string;
@@ -2713,43 +2720,72 @@ export function resolveFidelizacaoForProgramacao(
 
 export async function apiSeedFidelizacao34Linhas(): Promise<{
   criados: number;
+  removidosGenericos: number;
   total: number;
 }> {
   const { cadastros } = await ensureMemoryStore();
-  const list: FidelizacaoDemandaItem[] = Array.isArray(cadastros.fidelizacao)
+  const originalList: FidelizacaoDemandaItem[] = Array.isArray(cadastros.fidelizacao)
     ? [...cadastros.fidelizacao]
     : [];
 
-  const existingKeys = new Set(
-    list.map((f) => normalizeDemandKey(f.linhaTag || f.linhaNome))
+  // Remove apenas linhas genéricas antigas (AMBOS + TODAS) que ainda estão sem colaborador definido,
+  // convertendo-as nos 4 turnos oficiais: Letra A Dia, Letra B Dia, Letra A Noite e Letra B Noite.
+  const list: FidelizacaoDemandaItem[] = [];
+  let removidosGenericos = 0;
+  for (const item of originalList) {
+    const isGenericEmpty =
+      (item.periodoTurno === "AMBOS" || !item.periodoTurno) &&
+      (item.letra === "TODAS" || !item.letra) &&
+      !String(item.operador || "").trim();
+    if (isGenericEmpty) {
+      removidosGenericos++;
+      continue;
+    }
+    list.push(item);
+  }
+
+  const slotKey = (tagOrName: string, periodo: string, letra: string) =>
+    `${normalizeDemandKey(tagOrName)}__${String(periodo || "DIA").toUpperCase()}__${String(
+      letra || "A"
+    ).toUpperCase()}`;
+
+  const existingSlots = new Set(
+    list.map((f) => slotKey(f.linhaTag || f.linhaNome, f.periodoTurno, f.letra))
   );
-  let maxId = list.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
+  let maxId = originalList.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
   let criados = 0;
 
   for (const spec of CONTRACTUAL_SERVICE_LINES) {
-    const key = normalizeDemandKey(spec.tagContrato);
-    if (existingKeys.has(key)) continue;
-    existingKeys.add(key);
-    list.push({
-      id: ++maxId,
-      linhaTag: spec.tagContrato,
-      linhaNome: spec.linhaNome,
-      setor: spec.setor,
-      periodoTurno: "AMBOS",
-      letra: "TODAS",
-      operador: "",
-      placa: spec.placaTitular,
-      placaReserva: spec.placaReserva || "",
-      priorizarNaImportacao: true,
-      observacao: "",
-      status: "ATIVO",
-    });
-    criados++;
+    const shiftsToCreate =
+      spec.regimeHoras === 24
+        ? TURNOS_LETRA_PORTO
+        : TURNOS_LETRA_PORTO.filter((t) => t.periodoTurno === "DIA");
+
+    for (const sh of shiftsToCreate) {
+      const sk = slotKey(spec.tagContrato, sh.periodoTurno, sh.letra);
+      if (existingSlots.has(sk)) continue;
+      existingSlots.add(sk);
+      list.push({
+        id: ++maxId,
+        linhaTag: spec.tagContrato,
+        linhaNome: spec.linhaNome,
+        setor: spec.setor,
+        periodoTurno: sh.periodoTurno,
+        letra: sh.letra,
+        operador: "",
+        placa: spec.placaTitular,
+        placaReserva: spec.placaReserva || "",
+        priorizarNaImportacao: true,
+        observacao: "",
+        status: "ATIVO",
+      });
+      criados++;
+    }
   }
 
   cadastros.fidelizacao = list;
   saveOverrideCadastros(cadastros);
-  return { criados, total: list.length };
+  return { criados, removidosGenericos, total: list.length };
 }
 
 export async function apiUpdateRegistro(id: number, payload: any): Promise<RegistroOperacional> {
