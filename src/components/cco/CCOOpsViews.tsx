@@ -2432,10 +2432,29 @@ export function OperacaoDiariaView() {
                               {r.justificativaApresentacao ? `: ${r.justificativaApresentacao}` : ""})
                             </div>
                           )}
+                        {r.observacaoExtra && r.observacaoExtra.trim() && (
+                          <div
+                            style={{
+                              background: "rgba(59,130,246,0.08)",
+                              border: "1px solid rgba(59,130,246,0.28)",
+                              borderRadius: 6,
+                              padding: "4px 8px",
+                              marginTop: 4,
+                              marginBottom: 4,
+                              fontSize: 11,
+                              whiteSpace: "pre-wrap",
+                              color: "var(--text-primary)",
+                            }}
+                            title="Observações / horários das atividades registrados na ficha"
+                          >
+                            🗒️ {r.observacaoExtra}
+                          </div>
+                        )}
                         {(r.corretivas || []).length === 0 &&
                           r.statusApresentacao !== "ATRASADO" &&
                           !r.almoco &&
-                          (r.desvios || []).length === 0 && (
+                          (r.desvios || []).length === 0 &&
+                          !(r.observacaoExtra && r.observacaoExtra.trim()) && (
                             <span style={{ color: "var(--text-muted)", fontSize: 11.5 }}>
                               Sem paradas / desvios
                             </span>

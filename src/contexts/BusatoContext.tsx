@@ -1001,8 +1001,26 @@ function FichaAtendimentoModal({
   const [os, setOs] = useState(rec.ordemServico || "");
   const [responsavel, setResponsavel] = useState(rec.responsavel || "");
   const [atividade, setAtividade] = useState(rec.atividade || "");
+  const [observacaoExtra, setObservacaoExtra] = useState(rec.observacaoExtra || "");
+  const obsTextareaRef = React.useRef<HTMLTextAreaElement>(null);
   const [almIni, setAlmIni] = useState(rec.almoco?.inicio || "");
   const [almFim, setAlmFim] = useState(rec.almoco?.fim || "");
+
+  const handleCarimbarHoraObs = () => {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, "0");
+    const mm = String(now.getMinutes()).padStart(2, "0");
+    const prefix = observacaoExtra.trim().length > 0 && !observacaoExtra.endsWith("\n") ? "\n" : "";
+    const next = `${observacaoExtra}${prefix}[${hh}:${mm}] `;
+    setObservacaoExtra(next);
+    requestAnimationFrame(() => {
+      const el = obsTextareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(next.length, next.length);
+      }
+    });
+  };
 
   // Pré-visualização de perda de horas e impacto na DF / Aderência quando inicia com atraso ou não apresenta
   const previewAtraso = (() => {
@@ -1063,6 +1081,7 @@ function FichaAtendimentoModal({
       ordemServico: os.trim(),
       responsavel: responsavel.trim().toUpperCase(),
       atividade: atividade.trim(),
+      observacaoExtra: observacaoExtra.trim(),
       almoco,
     });
 
@@ -1454,6 +1473,70 @@ function FichaAtendimentoModal({
                 </div>
               ))
             )}
+          </div>
+
+          {/* BLOCO 4: OBSERVAÇÕES & HORÁRIOS DAS ATIVIDADES */}
+          <div
+            style={{
+              marginBottom: 14,
+              background: "var(--bg-card-hover)",
+              border: "1px solid var(--border-color)",
+              borderRadius: 8,
+              padding: "10px 12px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+                marginBottom: 6,
+                flexWrap: "wrap",
+              }}
+            >
+              <label
+                htmlFor="ficha-observacao-extra"
+                style={{
+                  fontSize: 12,
+                  fontWeight: 800,
+                  color: "var(--text-primary)",
+                  textTransform: "uppercase",
+                  margin: 0,
+                }}
+              >
+                🗒️ 4. Observações / Horários das Atividades
+              </label>
+              <button
+                type="button"
+                className="btn btn-outline btn-xs"
+                onClick={handleCarimbarHoraObs}
+                title="Adiciona a hora atual no formato [HH:MM] para registrar rapidamente o horário da atividade"
+              >
+                🕒 Carimbar Hora Atual
+              </button>
+            </div>
+            <textarea
+              ref={obsTextareaRef}
+              id="ficha-observacao-extra"
+              className="form-control"
+              rows={3}
+              style={{
+                width: "100%",
+                resize: "vertical",
+                fontSize: 12,
+                lineHeight: 1.45,
+                fontFamily: "inherit",
+              }}
+              value={observacaoExtra}
+              onChange={(e) => setObservacaoExtra(e.target.value)}
+              placeholder={"Ex:\n[07:15] Deslocou para Píer 01\n[09:40] Iniciou remoção junto com a mini carregadeira"}
+            />
+            <div style={{ fontSize: 10.5, color: "var(--text-muted)", marginTop: 4 }}>
+              Use o botão <strong>Carimbar Hora Atual</strong> para ir anotando cada atividade no
+              horário informado. As observações ficam salvas na ficha e não são apagadas se a
+              planilha for reimportada.
+            </div>
           </div>
 
           <div
