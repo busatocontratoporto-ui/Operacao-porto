@@ -1,1 +1,1 @@
-REPLACE WITH COMPLETE FILE
+export * from './equipamentos-service';
